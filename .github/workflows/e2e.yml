@@ -314,13 +314,17 @@ jobs:
           sudo apt-get update && sudo apt-get install -y --no-install-recommends libavformat-dev libopus-dev libvpx-dev pkg-config
           python -m venv .relay-venv
           R=_relay
+          # relay-gateway declares the mortgage example's packages as dependencies (off unless
+          # RELAY_EXAMPLE_MORTGAGE=1), so they are installed too.
           .relay-venv/bin/pip install -q \
             -e $R/packages/protocol -e $R/packages/python-sdk -e $R/runtime \
             -e $R/adapters/realtime/pipecat -e $R/adapters/models/openai -e $R/adapters/agents/reference \
             -e $R/adapters/tools/http -e $R/adapters/persistence/postgres -e $R/adapters/persistence/redis \
             -e $R/adapters/speech/silero -e $R/adapters/speech/deepgram -e $R/adapters/speech/cartesia \
             -e $R/adapters/speech/assemblyai -e $R/adapters/observability/prometheus \
-            -e $R/adapters/observability/otel -e $R/services/gateway -e _bridge/bridge
+            -e $R/adapters/observability/otel \
+            -e $R/examples/mortgage-servicing/tools -e $R/examples/mortgage-servicing/agent \
+            -e $R/services/gateway -e _bridge/bridge
           echo "RELAY_GATEWAY_BIN=$PWD/.relay-venv/bin/relay-gateway" >> "$GITHUB_ENV"
       - name: Install deps
         run: |
