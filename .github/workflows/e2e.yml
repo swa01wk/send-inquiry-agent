@@ -10,6 +10,10 @@ name: e2e
 #   Run workflow → suite "qa": docs/scenario-queries.md automated (`make e2e-qa`, @qa-scripted).
 #   Run workflow → suite "qa_live": the same with the real model (`make e2e-qa-live`, @qa-live).
 #   Run workflow → suite "live": the E2E-LIVE layer (@live), real model.
+#   Run workflow → suite "relay": the Relay evaluation (spec §18) with the scripted model; also on
+#     every pull request. Suite "relay_live": the @live flow v2 stories through Relay, real model
+#     (`make e2e-relay-live`). Suite "relay_latency": turn latency, SIA directly vs through Relay
+#     (relay-sia-integration eval/latency.py; "latency_model" picks scripted or live).
 #   Run workflow → suite "eval": AGENT-LIVE (`make eval-live`). group "nov18" runs the seven
 #     18 Nov demo groups (docs/specs/demo-18nov-feedback.md §6); before their scenarios land,
 #     those groups run nothing and pass.
@@ -20,7 +24,8 @@ name: e2e
 #     state_backend=postgres to rehearse on the store `make demo` uses.
 #   Run workflow → suite "demo_stack": the restart beat (D10) on the Docker demo stack:
 #     `make demo` in the background, then `make e2e-demo-stack` (no model needed).
-# Nightly live runs are opt-in: set the repository variable NIGHTLY_LIVE=true (model cost).
+# Nightly live runs are opt-in: set the repository variable NIGHTLY_LIVE=true (model cost). They
+# include relay_live and relay_latency with the live model.
 
 on:
   pull_request:
@@ -37,7 +42,7 @@ on:
       suite:
         description: Which suite to run
         type: choice
-        options: [scripted, relay, demo_18nov, qa, qa_live, live, eval, fe, demo, demo_stack]
+        options: [scripted, relay, relay_live, relay_latency, demo_18nov, qa, qa_live, live, eval, fe, demo, demo_stack]
         default: scripted
       group:
         description: eval-live scenario group (eval suite only)
@@ -77,8 +82,19 @@ on:
         type: choice
         options: [memory, postgres]
         default: memory
+      latency_model:
+        description: Model for the turn timings (relay_latency suite only); live costs model calls
+        type: choice
+        options: [scripted, live]
+        default: scripted
   schedule:
     - cron: '30 21 * * *' # 03:00 IST / 00:30 Asia/Riyadh
+
+# Relay evaluation (spec §18): pinned like relay-sia-integration's stack/versions.env; bump in a
+# PR, with the reason.
+env:
+  RELAY_REF: cc0b53d7d439325f843fc705068e4621649974af
+  BRIDGE_REF: 96f53780fa6a87fb25ff6bf30aca52a0818d7b65
 
 # A newer push to the same PR cancels the run still going.
 concurrency:
@@ -277,25 +293,12 @@ jobs:
     if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.suite == 'relay')
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    env:
-      # Pinned like relay-sia-integration's stack/versions.env; bump in a PR, with the reason.
-      RELAY_REF: cc0b53d7d439325f843fc705068e4621649974af
-      BRIDGE_REF: d86642f1dfbb3e1ac4a850267c66b259662b49ac
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - uses: ./.github/actions/relay-gateway
         with:
-          repository: swa01wk/relay
-          ref: ${{ env.RELAY_REF }}
-          path: _relay
-      - uses: actions/checkout@v4
-        with:
-          repository: swa01wk/relay-sia-integration
-          ref: ${{ env.BRIDGE_REF }}
-          path: _bridge
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
+          relay-ref: ${{ env.RELAY_REF }}
+          bridge-ref: ${{ env.BRIDGE_REF }}
       - uses: astral-sh/setup-uv@v5
       - uses: actions/setup-node@v4
         with:
@@ -309,23 +312,6 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('e2e/package-lock.json') }}
-      - name: Relay gateway with the SIA bridge
-        run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends libavformat-dev libopus-dev libvpx-dev pkg-config
-          python -m venv .relay-venv
-          R=_relay
-          # relay-gateway declares the mortgage example's packages as dependencies (off unless
-          # RELAY_EXAMPLE_MORTGAGE=1), so they are installed too.
-          .relay-venv/bin/pip install -q \
-            -e $R/packages/protocol -e $R/packages/python-sdk -e $R/runtime \
-            -e $R/adapters/realtime/pipecat -e $R/adapters/models/openai -e $R/adapters/agents/reference \
-            -e $R/adapters/tools/http -e $R/adapters/persistence/postgres -e $R/adapters/persistence/redis \
-            -e $R/adapters/speech/silero -e $R/adapters/speech/deepgram -e $R/adapters/speech/cartesia \
-            -e $R/adapters/speech/assemblyai -e $R/adapters/observability/prometheus \
-            -e $R/adapters/observability/otel \
-            -e $R/examples/mortgage-servicing/tools -e $R/examples/mortgage-servicing/agent \
-            -e $R/services/gateway -e _bridge/bridge
-          echo "RELAY_GATEWAY_BIN=$PWD/.relay-venv/bin/relay-gateway" >> "$GITHUB_ENV"
       - name: Install deps
         run: |
           (cd backend && uv sync)
@@ -340,6 +326,113 @@ jobs:
         with:
           name: playwright-report-relay
           path: e2e/playwright-report/
+
+  # Relay evaluation, live parity (F9): the @live flow v2 stories with the real model, every chat
+  # through Relay. Same model settings as playwright-live.
+  playwright-relay-live:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.suite == 'relay_live') ||
+      (github.event_name == 'schedule' && vars.NIGHTLY_LIVE == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      LLM_PROVIDER: ${{ vars.LLM_PROVIDER }}
+      LLM_MODEL: ${{ vars.LLM_MODEL || secrets.LLM_MODEL }}
+      LLM_TEMPERATURE: ${{ vars.LLM_TEMPERATURE }}
+      LLM_REASONING_EFFORT: ${{ vars.LLM_REASONING_EFFORT }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      OPENAI_MODEL: ${{ vars.OPENAI_MODEL || secrets.OPENAI_MODEL }}
+      AZURE_OPENAI_ENDPOINT: ${{ vars.AZURE_OPENAI_ENDPOINT || secrets.AZURE_OPENAI_ENDPOINT }}
+      AZURE_OPENAI_API_KEY: ${{ secrets.AZURE_OPENAI_API_KEY }}
+      AZURE_OPENAI_API_VERSION: ${{ vars.AZURE_OPENAI_API_VERSION }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/check-llm
+      - uses: ./.github/actions/relay-gateway
+        with:
+          relay-ref: ${{ env.RELAY_REF }}
+          bridge-ref: ${{ env.BRIDGE_REF }}
+      - uses: astral-sh/setup-uv@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            e2e/package-lock.json
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('e2e/package-lock.json') }}
+      - name: Install deps
+        run: |
+          (cd backend && uv sync)
+          (cd frontend && npm ci)
+          (cd e2e && npm ci && npx playwright install --with-deps chromium)
+      - name: Live flow v2 stories through Relay (@live)
+        env:
+          PW_ARGS: ${{ inputs.args }}
+        run: |
+          # Empty repository variables would fail the backend's Settings (see eval-live).
+          for v in LLM_PROVIDER LLM_MODEL LLM_TEMPERATURE LLM_REASONING_EFFORT OPENAI_MODEL \
+                   AZURE_OPENAI_ENDPOINT AZURE_OPENAI_API_VERSION; do
+            if [ -z "${!v}" ]; then unset "$v"; fi
+          done
+          make e2e-relay-live ARGS="$PW_ARGS"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: playwright-relay-live-report
+          path: |
+            e2e/playwright-report/
+            e2e/results/
+
+  # Relay evaluation E0 (H8): turn latency, SIA's chat directly vs through Relay, same S1 messages.
+  # The table goes to the run summary and relay-latency.json is uploaded. Nightly with the live model.
+  relay-latency:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.suite == 'relay_latency') ||
+      (github.event_name == 'schedule' && vars.NIGHTLY_LIVE == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      LATENCY_MODEL: ${{ github.event_name == 'schedule' && 'live' || inputs.latency_model }}
+      LLM_PROVIDER: ${{ vars.LLM_PROVIDER }}
+      LLM_MODEL: ${{ vars.LLM_MODEL || secrets.LLM_MODEL }}
+      LLM_TEMPERATURE: ${{ vars.LLM_TEMPERATURE }}
+      LLM_REASONING_EFFORT: ${{ vars.LLM_REASONING_EFFORT }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      OPENAI_MODEL: ${{ vars.OPENAI_MODEL || secrets.OPENAI_MODEL }}
+      AZURE_OPENAI_ENDPOINT: ${{ vars.AZURE_OPENAI_ENDPOINT || secrets.AZURE_OPENAI_ENDPOINT }}
+      AZURE_OPENAI_API_KEY: ${{ secrets.AZURE_OPENAI_API_KEY }}
+      AZURE_OPENAI_API_VERSION: ${{ vars.AZURE_OPENAI_API_VERSION }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/check-llm
+        if: env.LATENCY_MODEL == 'live'
+      - uses: ./.github/actions/relay-gateway
+        with:
+          relay-ref: ${{ env.RELAY_REF }}
+          bridge-ref: ${{ env.BRIDGE_REF }}
+      - uses: astral-sh/setup-uv@v5
+      - name: Install deps
+        run: cd backend && uv sync
+      - name: Turn latency, direct vs through Relay
+        run: |
+          for v in LLM_PROVIDER LLM_MODEL LLM_TEMPERATURE LLM_REASONING_EFFORT OPENAI_MODEL \
+                   AZURE_OPENAI_ENDPOINT AZURE_OPENAI_API_VERSION; do
+            if [ -z "${!v}" ]; then unset "$v"; fi
+          done
+          if [ "$LATENCY_MODEL" = "live" ]; then runs=5; else runs=10; fi
+          SIA_DIR="$PWD" LATENCY_PYTHON="$RELAY_PYTHON" LATENCY_LOGS="$RUNNER_TEMP/relay-latency" \
+            "$RELAY_BRIDGE_DIR/eval/latency_stack.sh" "$LATENCY_MODEL" --runs "$runs" \
+            --label "$LATENCY_MODEL model, CI ubuntu-latest" --out "$RUNNER_TEMP/relay-latency/relay-latency.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: relay-latency-${{ env.LATENCY_MODEL }}
+          path: ${{ runner.temp }}/relay-latency/relay-latency.json
 
   playwright-demo-18nov:
     if: github.event_name == 'workflow_dispatch' && inputs.suite == 'demo_18nov'
@@ -418,40 +511,8 @@ jobs:
       AZURE_OPENAI_API_KEY: ${{ secrets.AZURE_OPENAI_API_KEY }}
       AZURE_OPENAI_API_VERSION: ${{ vars.AZURE_OPENAI_API_VERSION }}
     steps:
-      - name: Check LLM settings
-        run: |
-          missing=0
-          model="${LLM_MODEL:-$OPENAI_MODEL}"
-          use_azure=0
-          if [ "$LLM_PROVIDER" = "azure" ]; then use_azure=1; fi
-          if [ -z "$LLM_PROVIDER" ] && [ -n "$AZURE_OPENAI_ENDPOINT" ]; then use_azure=1; fi
-          if [ "$use_azure" = "1" ]; then
-            if [ -z "$AZURE_OPENAI_ENDPOINT" ]; then
-              echo "::error::AZURE_OPENAI_ENDPOINT is empty."
-              missing=1
-            fi
-            if [ -z "$AZURE_OPENAI_API_KEY" ]; then
-              echo "::error::AZURE_OPENAI_API_KEY is empty. Add it as a repository secret."
-              missing=1
-            fi
-          elif [ -n "$OPENAI_API_KEY" ]; then
-            :
-          elif [ -n "$AZURE_OPENAI_API_KEY" ]; then
-            use_azure=1
-            if [ -z "$AZURE_OPENAI_ENDPOINT" ]; then
-              echo "::error::AZURE_OPENAI_ENDPOINT is empty."
-              missing=1
-            fi
-          else
-            echo "::error::Set OPENAI_API_KEY or AZURE_OPENAI_API_KEY (and matching endpoint for Azure)."
-            missing=1
-          fi
-          if [ -z "$model" ]; then
-            echo "::error::LLM_MODEL or OPENAI_MODEL is empty. Add LLM_MODEL as a repository variable or secret."
-            missing=1
-          fi
-          exit $missing
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/check-llm
       - uses: astral-sh/setup-uv@v5
       - uses: actions/setup-node@v4
         with:
@@ -491,40 +552,8 @@ jobs:
       AZURE_OPENAI_API_KEY: ${{ secrets.AZURE_OPENAI_API_KEY }}
       AZURE_OPENAI_API_VERSION: ${{ vars.AZURE_OPENAI_API_VERSION }}
     steps:
-      - name: Check LLM settings
-        run: |
-          missing=0
-          model="${LLM_MODEL:-$OPENAI_MODEL}"
-          use_azure=0
-          if [ "$LLM_PROVIDER" = "azure" ]; then use_azure=1; fi
-          if [ -z "$LLM_PROVIDER" ] && [ -n "$AZURE_OPENAI_ENDPOINT" ]; then use_azure=1; fi
-          if [ "$use_azure" = "1" ]; then
-            if [ -z "$AZURE_OPENAI_ENDPOINT" ]; then
-              echo "::error::AZURE_OPENAI_ENDPOINT is empty."
-              missing=1
-            fi
-            if [ -z "$AZURE_OPENAI_API_KEY" ]; then
-              echo "::error::AZURE_OPENAI_API_KEY is empty. Add it as a repository secret."
-              missing=1
-            fi
-          elif [ -n "$OPENAI_API_KEY" ]; then
-            :
-          elif [ -n "$AZURE_OPENAI_API_KEY" ]; then
-            use_azure=1
-            if [ -z "$AZURE_OPENAI_ENDPOINT" ]; then
-              echo "::error::AZURE_OPENAI_ENDPOINT is empty."
-              missing=1
-            fi
-          else
-            echo "::error::Set OPENAI_API_KEY or AZURE_OPENAI_API_KEY (and matching endpoint for Azure)."
-            missing=1
-          fi
-          if [ -z "$model" ]; then
-            echo "::error::LLM_MODEL or OPENAI_MODEL is empty. Add LLM_MODEL as a repository variable or secret."
-            missing=1
-          fi
-          exit $missing
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/check-llm
       - uses: astral-sh/setup-uv@v5
       - uses: actions/setup-node@v4
         with:
@@ -571,40 +600,8 @@ jobs:
       EVAL_TOLERANCE: "5"
       SCENARIO: ${{ inputs.scenario }}
     steps:
-      - name: Check LLM settings
-        run: |
-          missing=0
-          model="${LLM_MODEL:-$OPENAI_MODEL}"
-          use_azure=0
-          if [ "$LLM_PROVIDER" = "azure" ]; then use_azure=1; fi
-          if [ -z "$LLM_PROVIDER" ] && [ -n "$AZURE_OPENAI_ENDPOINT" ]; then use_azure=1; fi
-          if [ "$use_azure" = "1" ]; then
-            if [ -z "$AZURE_OPENAI_ENDPOINT" ]; then
-              echo "::error::AZURE_OPENAI_ENDPOINT is empty."
-              missing=1
-            fi
-            if [ -z "$AZURE_OPENAI_API_KEY" ]; then
-              echo "::error::AZURE_OPENAI_API_KEY is empty. Add it as a repository secret."
-              missing=1
-            fi
-          elif [ -n "$OPENAI_API_KEY" ]; then
-            :
-          elif [ -n "$AZURE_OPENAI_API_KEY" ]; then
-            use_azure=1
-            if [ -z "$AZURE_OPENAI_ENDPOINT" ]; then
-              echo "::error::AZURE_OPENAI_ENDPOINT is empty."
-              missing=1
-            fi
-          else
-            echo "::error::Set OPENAI_API_KEY or AZURE_OPENAI_API_KEY (and matching endpoint for Azure)."
-            missing=1
-          fi
-          if [ -z "$model" ]; then
-            echo "::error::LLM_MODEL or OPENAI_MODEL is empty. Add LLM_MODEL as a repository variable or secret."
-            missing=1
-          fi
-          exit $missing
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/check-llm
       - uses: astral-sh/setup-uv@v5
       - name: Install backend deps
         run: cd backend && uv sync
