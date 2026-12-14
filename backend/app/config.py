@@ -168,9 +168,11 @@ class Settings(BaseSettings):
     relay_link_token_secret: SecretStr = Field(
         default=SecretStr(""), validation_alias="RELAY_LINK_TOKEN_SECRET"
     )
-    # Relay agent ids the bridge serves (must match the bridge's SIA_BRIDGE_AGENTS). E1: the
-    # public intake only; other chats answer 404 relay_not_available until E1b.
-    relay_agent_ids: str = Field(default="sia-intake", validation_alias="RELAY_AGENT_IDS")
+    # Relay agent ids the bridge serves (must match the bridge's SIA_BRIDGE_AGENTS): one per
+    # chat. A chat whose agent isn't listed answers 404 relay_not_available.
+    relay_agent_ids: str = Field(
+        default="sia-intake,sia-assisted,sia-case,sia-reviewer", validation_alias="RELAY_AGENT_IDS"
+    )
     relay_gateway_timeout_seconds: float = Field(
         default=10.0, gt=0, le=60, validation_alias="RELAY_GATEWAY_TIMEOUT_SECONDS"
     )

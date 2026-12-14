@@ -11,7 +11,7 @@ import pytest
 from app.agent.model import ScriptedChatModel
 from app.api.relay import _bridge_chat_key, agent_id_for
 from app.config import Settings
-from app.security import tokens
+from app.security import relay_link, tokens
 from app.services.relay_gateway import RelayGatewayError, RelaySessionGrant
 from httpx import AsyncClient
 from pydantic import ValidationError
@@ -80,8 +80,12 @@ async def _read_sse(response) -> list[tuple[str, dict]]:
     return events
 
 
-def _link(session_id: str, *, secret: str = LINK_SECRET, purpose: str = "relay") -> str:
-    token, _ = tokens.issue(secret, purpose, session_id, ttl_seconds=600)  # type: ignore[arg-type]
+def _link(session_id: str, *, secret: str = LINK_SECRET) -> str:
+    return relay_link.issue(secret, "s", session_id, ttl_seconds=600)
+
+
+def _resume_token(session_id: str) -> str:
+    token, _ = tokens.issue(LINK_SECRET, "resume", session_id, ttl_seconds=600)
     return token
 
 
@@ -110,8 +114,9 @@ async def test_start_issues_a_link_token_never_the_session_id(client, gateway, a
     call = gateway.calls[0]
     assert call["agent_id"] == "sia-intake"
     assert call["project_id"] == "sia-eval"
-    assert session_id not in call["user_id"].split(".")[1]  # the signature part
-    assert tokens.read(LINK_SECRET, call["user_id"], "relay").subject == session_id
+    assert len(call["user_id"]) <= 200  # Relay's cap on an end user's id
+    link = relay_link.read(LINK_SECRET, call["user_id"])
+    assert (link.kind, link.subject) == ("s", session_id)
     types = [e["type"] for e in app.state.services.audit.events(session_id)]
     assert "relay_session_started" in types
 
@@ -137,10 +142,23 @@ def test_each_chat_kind_has_its_own_agent() -> None:
     assert agent_id_for(SimpleNamespace(mode="case", assisted=False)) == "sia-case"  # type: ignore[arg-type]
 
 
-async def test_chats_without_a_bridge_agent_are_refused(client, gateway, app) -> None:
+async def test_each_chat_starts_on_its_own_relay_agent(client, gateway, app) -> None:
+    call_centre = await _new_session(client)
+    (await app.state.session_store.get(call_centre)).staff_id = "cc-1"
+    case_chat = await _new_session(client)
+    (await app.state.session_store.get(case_chat)).mode = "case"
+    for session_id, agent in ((call_centre, "sia-assisted"), (case_chat, "sia-case")):
+        response = await client.post(f"/api/sessions/{session_id}/relay")
+        assert response.status_code == 200
+        assert response.json()["agent_id"] == agent
+    assert [c["agent_id"] for c in gateway.calls] == ["sia-assisted", "sia-case"]
+
+
+async def test_chats_without_a_bridge_agent_are_refused(client, gateway, app, settings) -> None:
+    settings.relay_agent_ids = "sia-intake"  # e.g. a bridge that serves the public intake only
     session_id = await _new_session(client)
     session = await app.state.session_store.get(session_id)
-    session.staff_id = "cc-1"  # a call-centre chat: E1 serves the public intake only
+    session.staff_id = "cc-1"
     response = await client.post(f"/api/sessions/{session_id}/relay")
     assert response.status_code == 404
     assert response.json()["error"]["code"] == "relay_not_available"
@@ -194,7 +212,7 @@ async def test_link_token_must_be_a_valid_relay_token(client, gateway) -> None:
         "",
         "garbage",
         _link(session_id, secret="x" * 40),
-        _link(session_id, purpose="resume"),
+        _resume_token(session_id),
     ):
         response = await client.post(
             "/api/relay/chat",

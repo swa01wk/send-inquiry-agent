@@ -4,8 +4,9 @@ import base from './playwright.config'
 
 /**
  * Relay evaluation (relay-sia-integration docs/contract.md): the same backend and app as
- * `playwright.config.ts`, plus a Relay gateway with the SIA bridge plugin, and the app's typed
- * messages going through Relay (`VITE_RELAY=1`). Scripted model only.
+ * `playwright.config.ts`, plus a Relay gateway with the SIA bridge plugin, and every chat's typed
+ * messages going through Relay (`VITE_RELAY=1`). Runs the Relay stories and, for parity (E1b), the
+ * whole flow v2 catalogue (S1–S24, CC1–CC3) unchanged. Scripted model only.
  *
  * Needs the gateway command with the bridge installed: `RELAY_GATEWAY_BIN` (default
  * `relay-gateway` on PATH; e.g. the relay-sia-integration venv). `E2E_BROWSER_CHANNEL=chrome`
@@ -25,7 +26,8 @@ const [backend, frontend] = base.webServer as WebServer[]
 
 export default defineConfig({
   ...base,
-  testDir: './tests/relay',
+  testDir: './tests',
+  testMatch: ['relay/**/*.spec.ts', 'flow-v2/**/*.spec.ts'],
   projects: [
     {
       name: 'desktop-chrome',
@@ -61,6 +63,7 @@ export default defineConfig({
         RELAY_AGENT_PLUGINS: 'sia',
         RELAY_SIA_BRIDGE_URL: 'http://127.0.0.1:8000',
         SIA_BRIDGE_TOKEN: bridgeToken,
+        SIA_BRIDGE_AGENTS: 'sia-intake,sia-assisted,sia-case,sia-reviewer',
         RELAY_DISABLE_WEBRTC: '1',
         RELAY_AGENTS_DIR: '/nonexistent',
       },

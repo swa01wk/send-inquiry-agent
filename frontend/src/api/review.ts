@@ -1,7 +1,9 @@
 import { fetchEventSource } from '@microsoft/fetch-event-source'
-import { API_BASE, E2E_MODE } from '../config'
-import { e2eScenarioFromUrl } from './client'
+import { createRelaySession } from '@sumukhj1219-wkt-org/relay-web-sdk'
+import { API_BASE, E2E_MODE, RELAY_GATEWAY_URL, RELAY_MODE } from '../config'
+import { e2eScenarioFromUrl, type RelaySessionStart } from './client'
 import type { SseEvent } from '../types/contracts'
+import { RelayChatTransport } from './relayTransport'
 import { StreamAbortError } from './stream'
 
 /** Reviewer console API (L4 §3.3). Every call carries the mock reviewer identity. */
@@ -307,6 +309,40 @@ function parseReviewerSse(eventType: string, data: string): SseEvent | null {
 
 export type ReviewerStreamOutcome = 'ok' | 'error'
 
+/** Relay evaluation (spec §18): a Relay session for this reviewer's assistant on one case. */
+export async function startReviewerRelaySession(
+  reviewerId: string,
+  reference: string,
+): Promise<RelaySessionStart> {
+  const headers: Record<string, string> = {}
+  if (E2E_MODE) {
+    const scenario = e2eScenarioFromUrl()
+    if (scenario) headers['X-Test-Scenario'] = scenario
+  }
+  const res = await request(
+    `/api/review/cases/${encodeURIComponent(reference)}/assistant/relay`,
+    reviewerId,
+    { method: 'POST', headers },
+  )
+  return res.json() as Promise<RelaySessionStart>
+}
+
+const reviewerTransports = new Map<string, RelayChatTransport>()
+
+function reviewerTransport(reviewerId: string, reference: string): RelayChatTransport {
+  const key = `${reviewerId}:${reference}`
+  let transport = reviewerTransports.get(key)
+  if (!transport) {
+    transport = new RelayChatTransport({
+      gatewayUrl: RELAY_GATEWAY_URL,
+      start: () => startReviewerRelaySession(reviewerId, reference),
+      create: createRelaySession,
+    })
+    reviewerTransports.set(key, transport)
+  }
+  return transport
+}
+
 /** SSE over POST for the reviewer assistant (same events as applicant chat). */
 export async function streamReviewerAssistant(
   reviewerId: string,
@@ -315,6 +351,20 @@ export async function streamReviewerAssistant(
   onEvent: (event: SseEvent) => void,
   signal: AbortSignal,
 ): Promise<ReviewerStreamOutcome> {
+  if (RELAY_MODE) {
+    // Relay evaluation: the reviewer's messages go through Relay, like the applicant chat's.
+    try {
+      return await reviewerTransport(reviewerId, reference).sendMessage(
+        `${reviewerId}:${reference}`,
+        text,
+        onEvent,
+        signal,
+      )
+    } catch (err) {
+      if (err instanceof Error && err.name === 'StreamAbortError') throw new StreamAbortError()
+      throw err
+    }
+  }
   let sawError = false
   const path = `/api/review/cases/${encodeURIComponent(reference)}/assistant`
 

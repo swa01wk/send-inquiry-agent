@@ -457,13 +457,38 @@ async def assistant_chat(
 ) -> EventSourceResponse:
     """Reviewer-assistant chat for one case (SSE: token, ui_card, done)."""
     case = _case_for(services, case_id, reviewer)
+    return reviewer_turn_response(
+        request,
+        case=case,
+        reviewer=reviewer,
+        text=body.text,
+        services=services,
+        master=master,
+        settings=settings,
+        scenario=request.headers.get("X-Test-Scenario"),
+    )
+
+
+def reviewer_turn_response(
+    request: Request,
+    *,
+    case: Case,
+    reviewer: Reviewer,
+    text: str,
+    services: ServiceContainer,
+    master: MasterData,
+    settings: Settings,
+    scenario: str | None,
+) -> EventSourceResponse:
+    """One reviewer-assistant turn as SSE. Shared with the Relay bridge endpoint
+    (`app/api/relay.py`), so both run exactly the same turn."""
     runtime = AgentRuntime(services=services, master=master, settings=settings)
     graph = request.app.state.reviewer_graph
     bound_model = None
     if settings.agent_mode == "scripted":
-        scenario = resolve_e2e_scenario(request.headers.get("X-Test-Scenario"))
-        if scenario:
-            bound_model = scripted_model_for_session(scenario=scenario, step_index=0).bind_tools(
+        resolved = resolve_e2e_scenario(scenario)
+        if resolved:
+            bound_model = scripted_model_for_session(scenario=resolved, step_index=0).bind_tools(
                 REVIEWER_TOOLS
             )
 
@@ -472,7 +497,7 @@ async def assistant_chat(
             graph,
             case=case,
             reviewer_id=reviewer.id,
-            text=body.text,
+            text=text,
             runtime=runtime,
             bound_model=bound_model,
         ):
