@@ -13,7 +13,9 @@ name: e2e
 #   Run workflow → suite "relay": the Relay evaluation (spec §18) with the scripted model; also on
 #     every pull request. Suite "relay_live": the @live flow v2 stories through Relay, real model
 #     (`make e2e-relay-live`). Suite "relay_latency": turn latency, SIA directly vs through Relay
-#     (relay-sia-integration eval/latency.py; "latency_model" picks scripted or live).
+#     (relay-sia-integration eval/latency.py; "relay_model" picks scripted or live). Suite
+#     "relay_track": the tracking page's Relay-native assistant (evaluation E4), end to end on
+#     Relay's customer path; scripted on every pull request, "relay_model" live on demand.
 #   Run workflow → suite "eval": AGENT-LIVE (`make eval-live`). group "nov18" runs the seven
 #     18 Nov demo groups (docs/specs/demo-18nov-feedback.md §6); before their scenarios land,
 #     those groups run nothing and pass.
@@ -42,7 +44,7 @@ on:
       suite:
         description: Which suite to run
         type: choice
-        options: [scripted, relay, relay_live, relay_latency, demo_18nov, qa, qa_live, live, eval, fe, demo, demo_stack]
+        options: [scripted, relay, relay_live, relay_latency, relay_track, demo_18nov, qa, qa_live, live, eval, fe, demo, demo_stack]
         default: scripted
       group:
         description: eval-live scenario group (eval suite only)
@@ -82,8 +84,8 @@ on:
         type: choice
         options: [memory, postgres]
         default: memory
-      latency_model:
-        description: Model for the turn timings (relay_latency suite only); live costs model calls
+      relay_model:
+        description: Model for the relay_latency and relay_track suites; live costs model calls
         type: choice
         options: [scripted, live]
         default: scripted
@@ -94,7 +96,7 @@ on:
 # PR, with the reason.
 env:
   RELAY_REF: cc0b53d7d439325f843fc705068e4621649974af
-  BRIDGE_REF: 96f53780fa6a87fb25ff6bf30aca52a0818d7b65
+  BRIDGE_REF: f5a4072fb803a4f60af220900c7fb64e80404ec7
 
 # A newer push to the same PR cancels the run still going.
 concurrency:
@@ -397,7 +399,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      LATENCY_MODEL: ${{ github.event_name == 'schedule' && 'live' || inputs.latency_model }}
+      LATENCY_MODEL: ${{ github.event_name == 'schedule' && 'live' || inputs.relay_model }}
       LLM_PROVIDER: ${{ vars.LLM_PROVIDER }}
       LLM_MODEL: ${{ vars.LLM_MODEL || secrets.LLM_MODEL }}
       LLM_TEMPERATURE: ${{ vars.LLM_TEMPERATURE }}
@@ -433,6 +435,50 @@ jobs:
         with:
           name: relay-latency-${{ env.LATENCY_MODEL }}
           path: ${{ runner.temp }}/relay-latency/relay-latency.json
+
+  # Relay evaluation E4 (spec §18): the tracking page's assistant on Relay's own model and SIA's
+  # signed read-only tools, set up on Relay's customer path (project, key, pushed agent). Scripted
+  # model on every PR (an OpenAI-compatible stand-in, no key); live on demand and nightly, with
+  # OPENAI_API_KEY as the Relay project's model key (Relay can't use Azure OpenAI yet).
+  relay-track:
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'workflow_dispatch' && inputs.suite == 'relay_track') ||
+      (github.event_name == 'schedule' && vars.NIGHTLY_LIVE == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TRACK_MODEL: ${{ github.event_name == 'schedule' && 'live' || inputs.relay_model || 'scripted' }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      OPENAI_MODEL: ${{ vars.OPENAI_MODEL || secrets.OPENAI_MODEL }}
+    steps:
+      - name: Check the model key
+        if: env.TRACK_MODEL == 'live'
+        run: |
+          if [ -z "$OPENAI_API_KEY" ]; then echo "::error::relay_track live needs the OPENAI_API_KEY secret."; exit 1; fi
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/relay-gateway
+        with:
+          relay-ref: ${{ env.RELAY_REF }}
+          bridge-ref: ${{ env.BRIDGE_REF }}
+      - uses: astral-sh/setup-uv@v5
+      - name: Install deps
+        run: cd backend && uv sync
+      - name: Track assistant through Relay
+        run: |
+          if [ -z "$OPENAI_MODEL" ]; then unset OPENAI_MODEL; fi
+          if [ "$TRACK_MODEL" != "live" ]; then unset OPENAI_API_KEY; fi
+          SIA_DIR="$PWD" E4_PYTHON="$RELAY_PYTHON" E4_WORK="$RUNNER_TEMP/relay-e4" \
+            "$RELAY_BRIDGE_DIR/eval/e4_stack.sh" "$TRACK_MODEL" \
+            --label "$TRACK_MODEL model, CI ubuntu-latest" --out "$RUNNER_TEMP/relay-e4-out/e4-track.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: relay-track-${{ env.TRACK_MODEL }}
+          path: ${{ runner.temp }}/relay-e4-out/e4-track.json
+      - name: Server logs
+        if: failure()
+        run: tail -n 60 "$RUNNER_TEMP"/relay-e4/*.log || true
 
   playwright-demo-18nov:
     if: github.event_name == 'workflow_dispatch' && inputs.suite == 'demo_18nov'

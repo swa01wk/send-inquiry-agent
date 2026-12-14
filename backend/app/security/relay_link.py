@@ -7,8 +7,9 @@ encrypted: they carry ids only, never contact details or codes. A link alone is 
 bridge endpoint also needs the bridge token.
 
 Kinds: ``s`` a chat session (subject = the SIA session id); ``r`` a reviewer's assistant for one
-case (subject = the case id, ``reviewer`` = the reviewer id). ``scenario`` is set only in scripted
-test runs.
+case (subject = the case id, ``reviewer`` = the reviewer id); ``t`` the tracking page's assistant
+for one submitted inquiry (subject = the reference, from a valid track token; E4). ``scenario``
+is set only in scripted test runs.
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ import time
 from dataclasses import dataclass
 from typing import Literal
 
-Kind = Literal["s", "r"]
+Kind = Literal["s", "r", "t"]
 MAX_LENGTH = 200
 _FIELD = re.compile(r"^[A-Za-z0-9_\-:]*$")
 
@@ -77,7 +78,7 @@ def read(secret: str, link: str, *, now: float | None = None) -> RelayLink:
     body = ".".join(parts[:5])
     if not hmac.compare_digest(_sign(secret, body), signature):
         raise RelayLinkError("bad signature")
-    if kind not in ("s", "r") or not subject or (kind == "r" and not reviewer):
+    if kind not in ("s", "r", "t") or not subject or (kind == "r" and not reviewer):
         raise RelayLinkError("bad claims")
     try:
         expires_at = int(expires)
