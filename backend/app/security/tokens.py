@@ -13,8 +13,6 @@ Purposes:
 - ``complete``: the application link a call-centre executive sends (intake channels §3.2);
   subject is the staff session; the session keeps the current link's nonce, so a resend
   makes the old link stop working and the link is single use.
-- ``relay``: the link a Relay session carries (relay-sia-integration docs/contract.md); subject
-  is the SIA session. Useless on its own: the bridge endpoint also needs the bridge token.
 """
 
 from __future__ import annotations
@@ -28,7 +26,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Literal
 
-Purpose = Literal["verify_email", "resume", "track", "case", "complete", "relay"]
+Purpose = Literal["verify_email", "resume", "track", "case", "complete"]
 
 
 class TokenError(Exception):

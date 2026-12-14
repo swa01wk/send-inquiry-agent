@@ -5,10 +5,12 @@ Mounted only with ``RELAY_ENABLED=true``; otherwise both paths are plain 404s.
 - ``POST /api/sessions/{session_id}/relay``: the SIA web app asks for a Relay session for its
   SIA session. SIA mints a link token (purpose ``relay``) and starts the Relay session with it as
   the end user, so the raw SIA session id never reaches Relay.
+- ``POST /api/review/cases/{case_id}/assistant/relay``: the reviewer console asks for a Relay
+  session for its reviewer assistant (reviewer sign-in and queue checks as the assistant itself).
 - ``POST /api/relay/chat``: the Relay bridge plugin sends one typed (later spoken) message.
   Needs the bridge token *and* a valid link token; runs exactly the same turn as
-  ``POST /api/sessions/{id}/chat`` and streams the same events. Card actions, codes, consent,
-  Submit and uploads never come this way.
+  ``POST /api/sessions/{id}/chat`` (or, for a reviewer link, the reviewer assistant) and streams
+  the same events. Card actions, codes, consent, Submit and uploads never come this way.
 """
 
 from __future__ import annotations
@@ -22,14 +24,17 @@ from pydantic import BaseModel, ValidationError
 from sse_starlette.sse import EventSourceResponse
 
 from app.api.chat import RelayTurn, stream_chat_turn
-from app.api.deps import get_services, get_session_store, get_settings
+from app.api.deps import get_master_data, get_services, get_session_store, get_settings
 from app.api.errors import ApiError
 from app.api.limiter import limiter
+from app.api.review import _case_for, current_reviewer, reviewer_turn_response
 from app.api.schemas import ChatRequestMessage
 from app.config import Settings
-from app.security import tokens
+from app.domain.master import MasterData
+from app.security import relay_link
 from app.services.container import ServiceContainer
 from app.services.relay_gateway import RelayGateway, RelayGatewayError
+from app.services.reviewers import Reviewer
 from app.sessions import Session, SessionStore
 
 logger = logging.getLogger(__name__)
@@ -66,21 +71,24 @@ def _session_key(request: Request) -> str:
     return f"relay-start:{request.path_params.get('session_id', '')}"
 
 
-def _link_session(settings: Settings, link: str) -> str | None:
-    """The SIA session a link token names, or None when it isn't a valid ``relay`` token."""
+def _link(settings: Settings, link: str) -> relay_link.RelayLink | None:
+    """The claims of a valid Relay link, or None."""
     if not link:
         return None
     try:
-        claims = tokens.read(settings.relay_link_token_secret.get_secret_value(), link, "relay")
-    except tokens.TokenError:
+        return relay_link.read(settings.relay_link_token_secret.get_secret_value(), link)
+    except relay_link.RelayLinkError:
         return None
-    return claims.subject
 
 
 def _bridge_chat_key(request: Request) -> str:
-    # Bridge calls all come from the gateway's address: limit them per SIA session instead.
-    session_id = _link_session(_settings(request), request.headers.get("X-Relay-Link", ""))
-    return f"session:{session_id}" if session_id else f"relay-bad:{_client_ip(request)}"
+    # Bridge calls all come from the gateway's address: limit them per chat instead.
+    claims = _link(_settings(request), request.headers.get("X-Relay-Link", ""))
+    if claims is None:
+        return f"relay-bad:{_client_ip(request)}"
+    if claims.kind == "r":
+        return f"review:{claims.subject}:{claims.reviewer}"
+    return f"session:{claims.subject}"
 
 
 def agent_id_for(session: Session) -> str:
@@ -105,9 +113,9 @@ async def start_relay_session(
     agent_id = agent_id_for(session)
     if agent_id not in settings.relay_agent_id_list:
         raise ApiError(404, "relay_not_available", "Relay isn't available for this chat yet.")
-    link, _claims = tokens.issue(
+    link = relay_link.issue(
         settings.relay_link_token_secret.get_secret_value(),
-        "relay",
+        "s",
         session.id,
         ttl_seconds=settings.session_ttl_minutes * 60,
     )
@@ -134,6 +142,62 @@ async def start_relay_session(
     )
 
 
+def _reviewer_start_key(request: Request) -> str:
+    return f"relay-review-start:{request.headers.get('X-Reviewer-Id', '')}"
+
+
+@router.post("/api/review/cases/{case_id}/assistant/relay", response_model=RelaySessionResponse)
+@limiter.limit("10/minute", key_func=_reviewer_start_key)
+async def start_reviewer_relay_session(
+    request: Request,
+    case_id: str,
+    reviewer: Reviewer = Depends(current_reviewer),
+    services: ServiceContainer = Depends(get_services),
+    settings: Settings = Depends(get_settings),
+) -> RelaySessionResponse:
+    if not settings.reviewer_console:
+        raise ApiError(404, "not_found", "Not found.")
+    case = _case_for(services, case_id, reviewer)  # 404 unless the case is in their queue
+    agent_id = "sia-reviewer"
+    if agent_id not in settings.relay_agent_id_list:
+        raise ApiError(404, "relay_not_available", "Relay isn't available for this chat yet.")
+    scenario = request.headers.get("X-Test-Scenario") or ""
+    if settings.agent_mode != "scripted":
+        scenario = ""  # scripted test runs only
+    try:
+        link = relay_link.issue(
+            settings.relay_link_token_secret.get_secret_value(),
+            "r",
+            case.id,
+            ttl_seconds=settings.session_ttl_minutes * 60,
+            reviewer=reviewer.id,
+            scenario=scenario,
+        )
+    except relay_link.RelayLinkError as exc:
+        raise ApiError(400, "invalid_request", "This case can't be linked.") from exc
+    try:
+        grant = await _relay_gateway(request).create_session(
+            project_id=settings.relay_project_id, agent_id=agent_id, user_id=link
+        )
+    except RelayGatewayError as exc:
+        logger.warning("relay: reviewer session start failed for case %s: %s", case.id, exc)
+        raise ApiError(
+            503, "relay_unavailable", "The voice and chat service isn't available right now."
+        ) from exc
+    services.audit.record(
+        case.id,  # after submit, case events are audited under the case (as transitions are)
+        "relay_session_started",
+        actor="system",
+        payload={"relay_session": grant.session_id[:64], "agent_id": agent_id},
+    )
+    return RelaySessionResponse(
+        relay_session_id=grant.session_id,
+        relay_token=grant.token,
+        agent_id=agent_id,
+        expires_at=grant.expires_at,
+    )
+
+
 @router.post("/api/relay/chat")
 @limiter.limit("30/minute", key_func=_bridge_chat_key)
 async def relay_chat(
@@ -147,8 +211,8 @@ async def relay_chat(
     presented = request.headers.get("X-Relay-Bridge", "")
     if not expected or not hmac.compare_digest(presented.encode(), expected.encode()):
         raise ApiError(401, "bridge_unauthorized", "Not allowed.")
-    session_id = _link_session(settings, request.headers.get("X-Relay-Link", ""))
-    if session_id is None:
+    claims = _link(settings, request.headers.get("X-Relay-Link", ""))
+    if claims is None:
         raise ApiError(404, "session_not_found", "This conversation has expired.")
     if body.get("type") != "message":
         raise ApiError(
@@ -163,12 +227,53 @@ async def relay_chat(
         relay_turn=request.headers.get("X-Relay-Turn", ""),
         source=message.source,
     )
+    if claims.kind == "r":
+        return _reviewer_bridge_turn(request, claims, message.text, relay, services, settings)
     return await stream_chat_turn(
         request,
-        session_id,
+        claims.subject,
         ChatRequestMessage(type="message", text=message.text),
         store,
         services,
         settings,
         relay=relay,
+    )
+
+
+def _reviewer_bridge_turn(
+    request: Request,
+    claims: relay_link.RelayLink,
+    text: str,
+    relay: RelayTurn,
+    services: ServiceContainer,
+    settings: Settings,
+) -> EventSourceResponse:
+    """A reviewer-assistant turn from the bridge. The reviewer and queue are checked again on
+    every turn, so a reviewer who loses the case loses the assistant too."""
+    if not settings.reviewer_console:
+        raise ApiError(404, "session_not_found", "This conversation has expired.")
+    reviewer = services.reviewers.get(claims.reviewer)
+    if reviewer is None:
+        raise ApiError(404, "session_not_found", "This conversation has expired.")
+    case = _case_for(services, claims.subject, reviewer)
+    services.audit.record(
+        case.id,
+        "relay_turn",
+        actor="system",
+        payload={
+            "relay_session": relay.relay_session[:64],
+            "relay_turn": relay.relay_turn[:64],
+            "source": relay.source,
+        },
+    )
+    master: MasterData = get_master_data()
+    return reviewer_turn_response(
+        request,
+        case=case,
+        reviewer=reviewer,
+        text=text,
+        services=services,
+        master=master,
+        settings=settings,
+        scenario=claims.scenario or None,
     )
