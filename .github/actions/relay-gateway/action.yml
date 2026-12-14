@@ -1,0 +1,50 @@
+name: Relay gateway with the SIA bridge
+description: >-
+  Checks out swa01wk/relay and swa01wk/relay-sia-integration at pinned commits and installs the
+  gateway with the relay-sia-bridge plugin in .relay-venv. Sets RELAY_GATEWAY_BIN, RELAY_PYTHON
+  and RELAY_BRIDGE_DIR for later steps (Relay evaluation, docs/spec.md §18).
+inputs:
+  relay-ref:
+    description: swa01wk/relay commit
+    required: true
+  bridge-ref:
+    description: swa01wk/relay-sia-integration commit
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v4
+      with:
+        repository: swa01wk/relay
+        ref: ${{ inputs.relay-ref }}
+        path: _relay
+    - uses: actions/checkout@v4
+      with:
+        repository: swa01wk/relay-sia-integration
+        ref: ${{ inputs.bridge-ref }}
+        path: _bridge
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Install the gateway and the bridge
+      shell: bash
+      run: |
+        sudo apt-get update && sudo apt-get install -y --no-install-recommends libavformat-dev libopus-dev libvpx-dev pkg-config
+        python -m venv .relay-venv
+        R=_relay
+        # relay-gateway declares the mortgage example's packages as dependencies (off unless
+        # RELAY_EXAMPLE_MORTGAGE=1), so they are installed too.
+        .relay-venv/bin/pip install -q \
+          -e $R/packages/protocol -e $R/packages/python-sdk -e $R/runtime \
+          -e $R/adapters/realtime/pipecat -e $R/adapters/models/openai -e $R/adapters/agents/reference \
+          -e $R/adapters/tools/http -e $R/adapters/persistence/postgres -e $R/adapters/persistence/redis \
+          -e $R/adapters/speech/silero -e $R/adapters/speech/deepgram -e $R/adapters/speech/cartesia \
+          -e $R/adapters/speech/assemblyai -e $R/adapters/observability/prometheus \
+          -e $R/adapters/observability/otel \
+          -e $R/examples/mortgage-servicing/tools -e $R/examples/mortgage-servicing/agent \
+          -e $R/services/gateway -e _bridge/bridge
+        {
+          echo "RELAY_GATEWAY_BIN=$PWD/.relay-venv/bin/relay-gateway"
+          echo "RELAY_PYTHON=$PWD/.relay-venv/bin/python"
+          echo "RELAY_BRIDGE_DIR=$PWD/_bridge"
+        } >> "$GITHUB_ENV"

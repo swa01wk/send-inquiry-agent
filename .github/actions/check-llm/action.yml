@@ -1,0 +1,41 @@
+name: Check LLM settings
+description: >-
+  Fails early when the job's model settings are incomplete (OPENAI_API_KEY or Azure OpenAI
+  endpoint + key, and LLM_MODEL or OPENAI_MODEL). Reads them from the job's env.
+runs:
+  using: composite
+  steps:
+    - name: Check LLM settings
+      shell: bash
+      run: |
+        missing=0
+        model="${LLM_MODEL:-$OPENAI_MODEL}"
+        use_azure=0
+        if [ "$LLM_PROVIDER" = "azure" ]; then use_azure=1; fi
+        if [ -z "$LLM_PROVIDER" ] && [ -n "$AZURE_OPENAI_ENDPOINT" ]; then use_azure=1; fi
+        if [ "$use_azure" = "1" ]; then
+          if [ -z "$AZURE_OPENAI_ENDPOINT" ]; then
+            echo "::error::AZURE_OPENAI_ENDPOINT is empty."
+            missing=1
+          fi
+          if [ -z "$AZURE_OPENAI_API_KEY" ]; then
+            echo "::error::AZURE_OPENAI_API_KEY is empty. Add it as a repository secret."
+            missing=1
+          fi
+        elif [ -n "$OPENAI_API_KEY" ]; then
+          :
+        elif [ -n "$AZURE_OPENAI_API_KEY" ]; then
+          use_azure=1
+          if [ -z "$AZURE_OPENAI_ENDPOINT" ]; then
+            echo "::error::AZURE_OPENAI_ENDPOINT is empty."
+            missing=1
+          fi
+        else
+          echo "::error::Set OPENAI_API_KEY or AZURE_OPENAI_API_KEY (and matching endpoint for Azure)."
+          missing=1
+        fi
+        if [ -z "$model" ]; then
+          echo "::error::LLM_MODEL or OPENAI_MODEL is empty. Add LLM_MODEL as a repository variable or secret."
+          missing=1
+        fi
+        exit $missing
