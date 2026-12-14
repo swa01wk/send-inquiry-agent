@@ -16,7 +16,10 @@ Mounted only with ``RELAY_ENABLED=true``; otherwise both paths are plain 404s.
 from __future__ import annotations
 
 import hmac
+import json
 import logging
+import re
+import uuid
 from typing import Any, Literal, cast
 
 from fastapi import APIRouter, Body, Depends, Request
@@ -31,6 +34,7 @@ from app.api.review import _case_for, current_reviewer, reviewer_turn_response
 from app.api.schemas import ChatRequestMessage
 from app.config import Settings
 from app.domain.master import MasterData
+from app.domain.rules import compute_phase
 from app.security import relay_link
 from app.services.container import ServiceContainer
 from app.services.relay_gateway import RelayGateway, RelayGatewayError
@@ -47,6 +51,12 @@ class RelaySessionResponse(BaseModel):
     relay_token: str
     agent_id: str
     expires_at: str | None = None
+
+
+class RelaySessionStart(BaseModel):
+    """Optional body: the language the applicant will speak (E3/E5), "en" or "ar"."""
+
+    voice_language: Literal["en", "ar"] | None = None
 
 
 class RelayChatRequest(BaseModel):
@@ -105,11 +115,16 @@ def agent_id_for(session: Session) -> str:
 async def start_relay_session(
     request: Request,
     session_id: str,
+    body: RelaySessionStart | None = None,
     store: SessionStore = Depends(get_session_store),
     services: ServiceContainer = Depends(get_services),
     settings: Settings = Depends(get_settings),
 ) -> RelaySessionResponse:
     session = await store.get(session_id)  # 404 session_not_found when unknown or expired
+    language = (body.voice_language if body else None) or session.lang
+    speech_language = (
+        settings.relay_speech_language_ar if language == "ar" else settings.relay_speech_language_en
+    )
     agent_id = agent_id_for(session)
     if agent_id not in settings.relay_agent_id_list:
         raise ApiError(404, "relay_not_available", "Relay isn't available for this chat yet.")
@@ -121,7 +136,10 @@ async def start_relay_session(
     )
     try:
         grant = await _relay_gateway(request).create_session(
-            project_id=settings.relay_project_id, agent_id=agent_id, user_id=link
+            project_id=settings.relay_project_id,
+            agent_id=agent_id,
+            user_id=link,
+            speech_language=speech_language,
         )
     except RelayGatewayError as exc:
         logger.warning("relay: session start failed for session_id=%s: %s", session.id, exc)
@@ -229,6 +247,10 @@ async def relay_chat(
     )
     if claims.kind == "r":
         return _reviewer_bridge_turn(request, claims, message.text, relay, services, settings)
+    if message.source == "voice":
+        withheld = await _withhold_spoken_code(claims.subject, message.text, relay, store, services)
+        if withheld is not None:
+            return withheld
     return await stream_chat_turn(
         request,
         claims.subject,
@@ -238,6 +260,67 @@ async def relay_chat(
         settings,
         relay=relay,
     )
+
+
+# Digits as speech recognition writes them, single spaces, dots or dashes allowed between
+# ("1 2 3 4", "12-34", "050 123 4567"). A group of 4-6 digits in all looks like a code; a phone
+# number (more digits) or a year inside a longer group doesn't.
+_DIGIT_GROUP = re.compile(r"\d(?:[\s.\-]?\d)*")
+
+
+def looks_like_code(text: str) -> bool:
+    return any(4 <= sum(c.isdigit() for c in m.group()) <= 6 for m in _DIGIT_GROUP.finditer(text))
+
+
+CODE_BY_VOICE_TEXT = {
+    "en": (
+        "For your security I can't take codes by voice. Please type the code into the box on "
+        "the verification card."
+    ),
+    "ar": (
+        "حفاظاً على أمانك لا يمكنني استلام الرموز صوتياً. "
+        "يرجى كتابة الرمز في الخانة على بطاقة التحقق."
+    ),
+}
+
+
+def code_pending(session: Session) -> bool:
+    """A mobile code was sent and isn't verified yet: the verification card is waiting for it."""
+    draft = session.draft
+    return bool(draft.otp_sent_to) and not draft.mobile_verified
+
+
+async def _withhold_spoken_code(
+    session_id: str,
+    text: str,
+    relay: RelayTurn,
+    store: SessionStore,
+    services: ServiceContainer,
+) -> EventSourceResponse | None:
+    """Golden rule 3 / invariant I10 for voice (E3): codes never reach the model.
+
+    While a code is pending, a spoken message with a code-like digit run gets a fixed reply that
+    asks for the code on the card, and nothing goes to the agent or the chat history. Returns
+    None when the turn can go ahead.
+    """
+    session = await store.get(session_id)
+    if not code_pending(session) or not looks_like_code(text):
+        return None
+    services.audit.record(
+        session.id,
+        "relay_voice_code_withheld",
+        actor="system",
+        payload={"relay_session": relay.relay_session[:64], "relay_turn": relay.relay_turn[:64]},
+    )
+    reply = CODE_BY_VOICE_TEXT.get(session.lang, CODE_BY_VOICE_TEXT["en"])
+    phase = compute_phase(session.draft).value
+    message_id = f"m_{uuid.uuid4().hex[:12]}"
+
+    async def events() -> Any:
+        yield {"event": "token", "data": json.dumps({"message_id": message_id, "text": reply})}
+        yield {"event": "done", "data": json.dumps({"phase": phase})}
+
+    return EventSourceResponse(events())
 
 
 def _reviewer_bridge_turn(

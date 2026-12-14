@@ -44,3 +44,50 @@
   color: var(--color-disabled-fg);
   cursor: not-allowed;
 }
+
+/* Relay evaluation E3/E5: microphone and speaking language. */
+.voice {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.voiceLanguage {
+  height: 48px;
+  padding: 0 8px;
+  border: 1px solid var(--color-input-border);
+  border-radius: 12px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-family: inherit;
+  font-size: 14px;
+}
+
+.mic {
+  width: 48px;
+  height: 48px;
+  border: 1px solid var(--color-input-border);
+  border-radius: 12px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.mic[data-state='connecting'] {
+  opacity: 0.6;
+}
+
+.mic[data-state='listening'] {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-surface);
+}
+
+.mic[data-state='error'] {
+  border-color: var(--color-pending-fg);
+  color: var(--color-pending-fg);
+}

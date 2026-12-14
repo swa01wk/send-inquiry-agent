@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { TrackAssistant } from '../components/track/TrackAssistant'
+import { RELAY_TRACK } from '../config'
 import { fetchInquiryStatus } from '../api/client'
 import { PageShell } from '../components/layout/PageShell'
 import type { InquiryStatusResponse, InquiryStatusStage } from '../types/contracts'
@@ -98,6 +100,7 @@ export function InquiryStatusPage() {
                 </ul>
               </div>
             ) : null}
+            {RELAY_TRACK ? <TrackAssistant reference={status.reference} token={token} /> : null}
           </>
         ) : null}
       </div>

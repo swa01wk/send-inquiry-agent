@@ -35,6 +35,11 @@ function recordFeMockRequest(body: ChatRequest): void {
   w.__feMockRequests.push(body)
 }
 
+/** The chat's Relay transport (shared by typed turns and voice, E3), with Playwright capture. */
+export function chatRelayTransport() {
+  return relayTransport(RELAY_GATEWAY_URL, recordE2eEvent)
+}
+
 export type StreamOutcome = 'ok' | 'error'
 
 export async function streamChat(
@@ -58,12 +63,7 @@ export async function streamChat(
   if (RELAY_MODE && body.type === 'message') {
     // Relay evaluation: messages go through Relay; actions stay on the direct endpoint below.
     try {
-      return await relayTransport(RELAY_GATEWAY_URL, recordE2eEvent).sendMessage(
-        sessionId,
-        body.text,
-        onEvent,
-        signal,
-      )
+      return await chatRelayTransport().sendMessage(sessionId, body.text, onEvent, signal)
     } catch (err) {
       if (err instanceof Error && err.name === 'StreamAbortError') throw new StreamAbortError()
       throw err

@@ -29,7 +29,7 @@ class RelaySessionGrant:
 
 class RelayGateway(Protocol):
     async def create_session(
-        self, *, project_id: str, agent_id: str, user_id: str
+        self, *, project_id: str, agent_id: str, user_id: str, speech_language: str = ""
     ) -> RelaySessionGrant: ...
 
     async def create_project_session(
@@ -61,9 +61,15 @@ class HttpRelayGateway:
         )
 
     async def create_session(
-        self, *, project_id: str, agent_id: str, user_id: str
+        self, *, project_id: str, agent_id: str, user_id: str, speech_language: str = ""
     ) -> RelaySessionGrant:
-        body = {"project_id": project_id, "agent_id": agent_id, "user": {"id": user_id}}
+        body: dict[str, object] = {
+            "project_id": project_id,
+            "agent_id": agent_id,
+            "user": {"id": user_id},
+        }
+        if speech_language:
+            body["speech_language"] = speech_language
         return await self._start(self._url, body, {}, token_key="dev_token")
 
     async def create_project_session(

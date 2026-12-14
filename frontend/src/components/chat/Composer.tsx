@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import type { RelayVoice } from '../../hooks/useRelayVoice'
 import styles from './Composer.module.css'
 
 interface ComposerProps {
@@ -6,9 +7,18 @@ interface ComposerProps {
   onSend: (text: string) => void
   inputPlaceholder?: string
   focusNonce?: number
+  /** Relay evaluation E3/E5: the microphone, when voice is on. */
+  voice?: RelayVoice
 }
 
-export function Composer({ disabled, onSend, inputPlaceholder, focusNonce }: ComposerProps) {
+const VOICE_LABELS: Record<string, string> = {
+  off: 'Speak',
+  connecting: 'Connecting the microphone',
+  listening: 'Stop speaking',
+  error: 'Microphone unavailable, try again',
+}
+
+export function Composer({ disabled, onSend, inputPlaceholder, focusNonce, voice }: ComposerProps) {
   const [value, setValue] = useState('')
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
@@ -49,6 +59,46 @@ export function Composer({ disabled, onSend, inputPlaceholder, focusNonce }: Com
         rows={1}
         aria-label="Message"
       />
+      {voice?.available ? (
+        <div className={styles.voice}>
+          <select
+            className={styles.voiceLanguage}
+            value={voice.language}
+            onChange={(e) => voice.chooseLanguage(e.target.value as 'en' | 'ar')}
+            aria-label="Speaking language"
+          >
+            <option value="en">EN</option>
+            <option value="ar">عربي</option>
+          </select>
+          <button
+            type="button"
+            className={styles.mic}
+            data-state={voice.status}
+            onClick={voice.toggle}
+            aria-pressed={voice.status === 'listening'}
+            aria-label={VOICE_LABELS[voice.status]}
+            title={voice.error ?? VOICE_LABELS[voice.status]}
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <rect
+                x="9"
+                y="3"
+                width="6"
+                height="11"
+                rx="3"
+                stroke="currentColor"
+                strokeWidth="2"
+              />
+              <path
+                d="M5 11a7 7 0 0 0 14 0M12 18v3"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+              />
+            </svg>
+          </button>
+        </div>
+      ) : null}
       <button
         type="submit"
         className={styles.send}

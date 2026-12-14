@@ -54,8 +54,41 @@ export interface RelaySessionStart {
   expires_at?: string | null
 }
 
-export async function startRelaySession(sessionId: string): Promise<RelaySessionStart> {
-  const res = await fetch(`${API_BASE}/api/sessions/${sessionId}/relay`, { method: 'POST' })
+/** E4: the tracking page's assistant session (the page's track token goes in the body). */
+export async function startTrackAssistant(
+  reference: string,
+  token: string,
+): Promise<RelaySessionStart> {
+  const res = await fetch(
+    `${API_BASE}/api/inquiries/${encodeURIComponent(reference)}/assistant/relay`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token }),
+    },
+  )
+  if (!res.ok) {
+    const err = await parseError(res)
+    throw Object.assign(new Error(err.message), { code: err.code })
+  }
+  return res.json() as Promise<RelaySessionStart>
+}
+
+export type VoiceLanguage = 'en' | 'ar'
+
+export async function startRelaySession(
+  sessionId: string,
+  voiceLanguage?: VoiceLanguage,
+): Promise<RelaySessionStart> {
+  const res = await fetch(`${API_BASE}/api/sessions/${sessionId}/relay`, {
+    method: 'POST',
+    ...(voiceLanguage
+      ? {
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ voice_language: voiceLanguage }),
+        }
+      : {}),
+  })
   if (!res.ok) {
     const err = await parseError(res)
     throw Object.assign(new Error(err.message), { code: err.code })

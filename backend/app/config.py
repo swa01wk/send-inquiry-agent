@@ -185,6 +185,18 @@ class Settings(BaseSettings):
         default=SecretStr(""), validation_alias="RELAY_TOOLS_SIGNING_SECRET"
     )
     relay_track_agent_id: str = Field(default="sia-track", validation_alias="RELAY_TRACK_AGENT_ID")
+    # E3/E5: speech-recognition language Relay uses when the applicant speaks English or Arabic
+    # (a Relay session's speech_language; Relay >= #8). Empty = the gateway's default.
+    relay_speech_language_en: str = Field(
+        default="en",
+        pattern=r"^([a-z]{2,3}(-[A-Za-z0-9]{2,8})?)?$",
+        validation_alias="RELAY_SPEECH_LANGUAGE_EN",
+    )
+    relay_speech_language_ar: str = Field(
+        default="ar-SA",
+        pattern=r"^([a-z]{2,3}(-[A-Za-z0-9]{2,8})?)?$",
+        validation_alias="RELAY_SPEECH_LANGUAGE_AR",
+    )
 
     @field_validator("llm_temperature", mode="before")
     @classmethod
