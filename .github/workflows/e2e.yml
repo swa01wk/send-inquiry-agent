@@ -96,7 +96,7 @@ on:
 # PR, with the reason.
 env:
   RELAY_REF: cc0b53d7d439325f843fc705068e4621649974af
-  BRIDGE_REF: f5a4072fb803a4f60af220900c7fb64e80404ec7
+  BRIDGE_REF: b9eb23bea18493d9e10cedb33139222d0fb208be
 
 # A newer push to the same PR cancels the run still going.
 concurrency:
@@ -438,8 +438,9 @@ jobs:
 
   # Relay evaluation E4 (spec §18): the tracking page's assistant on Relay's own model and SIA's
   # signed read-only tools, set up on Relay's customer path (project, key, pushed agent). Scripted
-  # model on every PR (an OpenAI-compatible stand-in, no key); live on demand and nightly, with
-  # OPENAI_API_KEY as the Relay project's model key (Relay can't use Azure OpenAI yet).
+  # model on every PR (an OpenAI-compatible stand-in, no key); live on demand and nightly with the
+  # same model as SIA: Azure OpenAI through its OpenAI-compatible v1 endpoint when SIA is on Azure
+  # (Relay stores only "OpenAI" keys), otherwise OpenAI.
   relay-track:
     if: >-
       github.event_name == 'pull_request' ||
@@ -449,14 +450,16 @@ jobs:
     timeout-minutes: 30
     env:
       TRACK_MODEL: ${{ github.event_name == 'schedule' && 'live' || inputs.relay_model || 'scripted' }}
+      LLM_PROVIDER: ${{ vars.LLM_PROVIDER }}
+      LLM_MODEL: ${{ vars.LLM_MODEL || secrets.LLM_MODEL }}
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
       OPENAI_MODEL: ${{ vars.OPENAI_MODEL || secrets.OPENAI_MODEL }}
+      AZURE_OPENAI_ENDPOINT: ${{ vars.AZURE_OPENAI_ENDPOINT || secrets.AZURE_OPENAI_ENDPOINT }}
+      AZURE_OPENAI_API_KEY: ${{ secrets.AZURE_OPENAI_API_KEY }}
     steps:
-      - name: Check the model key
-        if: env.TRACK_MODEL == 'live'
-        run: |
-          if [ -z "$OPENAI_API_KEY" ]; then echo "::error::relay_track live needs the OPENAI_API_KEY secret."; exit 1; fi
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/check-llm
+        if: env.TRACK_MODEL == 'live'
       - uses: ./.github/actions/relay-gateway
         with:
           relay-ref: ${{ env.RELAY_REF }}
@@ -466,8 +469,17 @@ jobs:
         run: cd backend && uv sync
       - name: Track assistant through Relay
         run: |
+          if [ "$TRACK_MODEL" = "live" ]; then
+            # The same provider choice as SIA's settings (check-llm).
+            if [ "$LLM_PROVIDER" = "azure" ] || { [ -z "$LLM_PROVIDER" ] && [ -n "$AZURE_OPENAI_ENDPOINT" ]; }; then
+              endpoint="${AZURE_OPENAI_ENDPOINT%/}"; endpoint="${endpoint%%/openai*}"
+              export E4_MODEL_BASE_URL="$endpoint/openai/v1" E4_MODEL_KEY="$AZURE_OPENAI_API_KEY"
+              export E4_MODEL_NAME="${LLM_MODEL:-$OPENAI_MODEL}"
+            fi
+          else
+            unset OPENAI_API_KEY AZURE_OPENAI_API_KEY
+          fi
           if [ -z "$OPENAI_MODEL" ]; then unset OPENAI_MODEL; fi
-          if [ "$TRACK_MODEL" != "live" ]; then unset OPENAI_API_KEY; fi
           SIA_DIR="$PWD" E4_PYTHON="$RELAY_PYTHON" E4_WORK="$RUNNER_TEMP/relay-e4" \
             "$RELAY_BRIDGE_DIR/eval/e4_stack.sh" "$TRACK_MODEL" \
             --label "$TRACK_MODEL model, CI ubuntu-latest" --out "$RUNNER_TEMP/relay-e4-out/e4-track.json"
