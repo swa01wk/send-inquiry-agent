@@ -2,7 +2,7 @@
 # Every PR: `make ci` locally (CI runs `make ci-remote`: everything except Playwright).
 # Gates and demos: `make gate`.
 
-.PHONY: dev demo dev-backend dev-frontend hosted-up hosted-update hosted-logs hosted-down hosted-config \
+.PHONY: e2e-relay dev demo dev-backend dev-frontend hosted-up hosted-update hosted-logs hosted-down hosted-config \
 	check check-be check-fe lint \
 	test test-be test-fe test-agent golden \
 	e2e e2e-fe e2e-int e2e-nov18 e2e-qa e2e-qa-live e2e-demo e2e-demo-headed e2e-demo-step e2e-demo-stack e2e-live e2e-report eval-live \
@@ -102,6 +102,11 @@ e2e-int:
 # until the first stories land (MS6).
 e2e-nov18:
 	$(E2E_DEPS) && CI=1 npm run test:demo-18nov -- $(ARGS)
+
+# Relay evaluation (spec §18): S1 with typed messages through a Relay gateway + the SIA bridge.
+# Needs RELAY_GATEWAY_BIN (a relay-gateway with relay-sia-bridge installed). Not part of e2e-int.
+e2e-relay:
+	cd e2e && ([ -d node_modules ] || npm ci) && CI=1 npx playwright test --config=playwright.relay.config.ts $(ARGS)
 
 # Full demo-script rehearsal (@demo; desktop only; not part of e2e-int).
 e2e-demo:

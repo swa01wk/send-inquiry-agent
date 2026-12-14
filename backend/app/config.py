@@ -154,6 +154,27 @@ class Settings(BaseSettings):
         validation_alias="AGENT_HISTORY_MESSAGES",
     )
 
+    # Relay evaluation (relay-sia-integration docs/contract.md). Off by default: with
+    # RELAY_ENABLED false the two Relay endpoints answer 404 and nothing else changes.
+    relay_enabled: bool = Field(default=False, validation_alias="RELAY_ENABLED")
+    # The Relay gateway on the private network, e.g. http://relay-gateway:8080.
+    relay_gateway_url: str = Field(default="", validation_alias="RELAY_GATEWAY_URL")
+    relay_project_id: str = Field(default="sia-eval", validation_alias="RELAY_PROJECT_ID")
+    # Shared with the bridge plugin (X-Relay-Bridge). From a secret store; never committed.
+    relay_bridge_token: SecretStr = Field(
+        default=SecretStr(""), validation_alias="RELAY_BRIDGE_TOKEN"
+    )
+    # Signs the link tokens Relay sessions carry. From a secret store; never committed.
+    relay_link_token_secret: SecretStr = Field(
+        default=SecretStr(""), validation_alias="RELAY_LINK_TOKEN_SECRET"
+    )
+    # Relay agent ids the bridge serves (must match the bridge's SIA_BRIDGE_AGENTS). E1: the
+    # public intake only; other chats answer 404 relay_not_available until E1b.
+    relay_agent_ids: str = Field(default="sia-intake", validation_alias="RELAY_AGENT_IDS")
+    relay_gateway_timeout_seconds: float = Field(
+        default=10.0, gt=0, le=60, validation_alias="RELAY_GATEWAY_TIMEOUT_SECONDS"
+    )
+
     @field_validator("llm_temperature", mode="before")
     @classmethod
     def _empty_llm_temperature(cls, value: Any) -> Any:
@@ -189,6 +210,33 @@ class Settings(BaseSettings):
             )
             object.__setattr__(self, "llm_provider", provider)
         return self
+
+    @model_validator(mode="after")
+    def _check_relay(self) -> Self:
+        if not self.relay_enabled:
+            return self
+        missing = [
+            name
+            for name, value in (
+                ("RELAY_GATEWAY_URL", self.relay_gateway_url.strip()),
+                ("RELAY_BRIDGE_TOKEN", self.relay_bridge_token.get_secret_value()),
+                ("RELAY_LINK_TOKEN_SECRET", self.relay_link_token_secret.get_secret_value()),
+            )
+            if not value
+        ]
+        if missing:
+            raise ValueError(f"RELAY_ENABLED needs {', '.join(missing)}")
+        if not self.relay_gateway_url.startswith(("http://", "https://")):
+            raise ValueError("RELAY_GATEWAY_URL must be an http(s) URL")
+        if len(self.relay_bridge_token.get_secret_value()) < 32:
+            raise ValueError("RELAY_BRIDGE_TOKEN must be at least 32 characters")
+        if len(self.relay_link_token_secret.get_secret_value()) < 32:
+            raise ValueError("RELAY_LINK_TOKEN_SECRET must be at least 32 characters")
+        return self
+
+    @property
+    def relay_agent_id_list(self) -> list[str]:
+        return [a.strip() for a in self.relay_agent_ids.split(",") if a.strip()]
 
     @property
     def cors_origin_list(self) -> list[str]:

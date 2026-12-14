@@ -6,6 +6,7 @@ import contextlib
 import json
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator
+from dataclasses import dataclass
 from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, Request
@@ -60,6 +61,15 @@ def _scoped(event: SseEvent, session: Session) -> SseEvent:
     return SseEvent(event="ui_card", data=scope_card_data(event["data"], session.inquiry_seq))
 
 
+@dataclass(frozen=True)
+class RelayTurn:
+    """Correlation ids for a turn that came through the Relay bridge (never trusted for access)."""
+
+    relay_session: str
+    relay_turn: str
+    source: str
+
+
 @router.post("/{session_id}/chat")
 @limiter.limit("30/minute", key_func=_session_rate_limit_key)
 async def chat_stream(
@@ -70,6 +80,21 @@ async def chat_stream(
     services: ServiceContainer = Depends(get_services),
     settings: Settings = Depends(get_settings),
 ) -> EventSourceResponse:
+    return await stream_chat_turn(request, session_id, body, store, services, settings)
+
+
+async def stream_chat_turn(
+    request: Request,
+    session_id: str,
+    body: ChatRequestMessage | ChatRequestAction,
+    store: SessionStore,
+    services: ServiceContainer,
+    settings: Settings,
+    *,
+    relay: RelayTurn | None = None,
+) -> EventSourceResponse:
+    """One chat turn as server-sent events. Shared by the chat endpoint and the Relay bridge
+    endpoint (`app/api/relay.py`), so both run exactly the same turn."""
     lease_id = await store.begin_turn(session_id)
     try:
         session = await store.touch(session_id)
@@ -96,6 +121,17 @@ async def chat_stream(
     )
 
     audit = services.audit
+    if relay is not None:
+        audit.record(
+            session.id,
+            "relay_turn",
+            actor="system",
+            payload={
+                "relay_session": relay.relay_session[:64],
+                "relay_turn": relay.relay_turn[:64],
+                "source": relay.source,
+            },
+        )
     before_draft = session.draft.model_copy(deep=True)
     action_events: list[SseEvent] = []
     action_quiet = False

@@ -1,0 +1,174 @@
+"""Relay evaluation endpoints (relay-sia-integration ``docs/contract.md``).
+
+Mounted only with ``RELAY_ENABLED=true``; otherwise both paths are plain 404s.
+
+- ``POST /api/sessions/{session_id}/relay``: the SIA web app asks for a Relay session for its
+  SIA session. SIA mints a link token (purpose ``relay``) and starts the Relay session with it as
+  the end user, so the raw SIA session id never reaches Relay.
+- ``POST /api/relay/chat``: the Relay bridge plugin sends one typed (later spoken) message.
+  Needs the bridge token *and* a valid link token; runs exactly the same turn as
+  ``POST /api/sessions/{id}/chat`` and streams the same events. Card actions, codes, consent,
+  Submit and uploads never come this way.
+"""
+
+from __future__ import annotations
+
+import hmac
+import logging
+from typing import Any, Literal, cast
+
+from fastapi import APIRouter, Body, Depends, Request
+from pydantic import BaseModel, ValidationError
+from sse_starlette.sse import EventSourceResponse
+
+from app.api.chat import RelayTurn, stream_chat_turn
+from app.api.deps import get_services, get_session_store, get_settings
+from app.api.errors import ApiError
+from app.api.limiter import limiter
+from app.api.schemas import ChatRequestMessage
+from app.config import Settings
+from app.security import tokens
+from app.services.container import ServiceContainer
+from app.services.relay_gateway import RelayGateway, RelayGatewayError
+from app.sessions import Session, SessionStore
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(tags=["relay"])
+
+
+class RelaySessionResponse(BaseModel):
+    relay_session_id: str
+    relay_token: str
+    agent_id: str
+    expires_at: str | None = None
+
+
+class RelayChatRequest(BaseModel):
+    type: Literal["message"]
+    text: str
+    source: Literal["typed", "voice"] = "typed"
+
+
+def _settings(request: Request) -> Settings:
+    return cast(Settings, request.app.state.settings)
+
+
+def _relay_gateway(request: Request) -> RelayGateway:
+    return cast(RelayGateway, request.app.state.relay_gateway)
+
+
+def _client_ip(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
+def _session_key(request: Request) -> str:
+    return f"relay-start:{request.path_params.get('session_id', '')}"
+
+
+def _link_session(settings: Settings, link: str) -> str | None:
+    """The SIA session a link token names, or None when it isn't a valid ``relay`` token."""
+    if not link:
+        return None
+    try:
+        claims = tokens.read(settings.relay_link_token_secret.get_secret_value(), link, "relay")
+    except tokens.TokenError:
+        return None
+    return claims.subject
+
+
+def _bridge_chat_key(request: Request) -> str:
+    # Bridge calls all come from the gateway's address: limit them per SIA session instead.
+    session_id = _link_session(_settings(request), request.headers.get("X-Relay-Link", ""))
+    return f"session:{session_id}" if session_id else f"relay-bad:{_client_ip(request)}"
+
+
+def agent_id_for(session: Session) -> str:
+    """The Relay agent that serves this kind of chat (one per chat, integration plan §2.2)."""
+    if session.mode == "case":
+        return "sia-case"
+    if session.assisted:
+        return "sia-assisted"
+    return "sia-intake"
+
+
+@router.post("/api/sessions/{session_id}/relay", response_model=RelaySessionResponse)
+@limiter.limit("10/minute", key_func=_session_key)
+async def start_relay_session(
+    request: Request,
+    session_id: str,
+    store: SessionStore = Depends(get_session_store),
+    services: ServiceContainer = Depends(get_services),
+    settings: Settings = Depends(get_settings),
+) -> RelaySessionResponse:
+    session = await store.get(session_id)  # 404 session_not_found when unknown or expired
+    agent_id = agent_id_for(session)
+    if agent_id not in settings.relay_agent_id_list:
+        raise ApiError(404, "relay_not_available", "Relay isn't available for this chat yet.")
+    link, _claims = tokens.issue(
+        settings.relay_link_token_secret.get_secret_value(),
+        "relay",
+        session.id,
+        ttl_seconds=settings.session_ttl_minutes * 60,
+    )
+    try:
+        grant = await _relay_gateway(request).create_session(
+            project_id=settings.relay_project_id, agent_id=agent_id, user_id=link
+        )
+    except RelayGatewayError as exc:
+        logger.warning("relay: session start failed for session_id=%s: %s", session.id, exc)
+        raise ApiError(
+            503, "relay_unavailable", "The voice and chat service isn't available right now."
+        ) from exc
+    services.audit.record(
+        session.id,
+        "relay_session_started",
+        actor="system",
+        payload={"relay_session": grant.session_id[:64], "agent_id": agent_id},
+    )
+    return RelaySessionResponse(
+        relay_session_id=grant.session_id,
+        relay_token=grant.token,
+        agent_id=agent_id,
+        expires_at=grant.expires_at,
+    )
+
+
+@router.post("/api/relay/chat")
+@limiter.limit("30/minute", key_func=_bridge_chat_key)
+async def relay_chat(
+    request: Request,
+    body: dict[str, Any] = Body(...),
+    store: SessionStore = Depends(get_session_store),
+    services: ServiceContainer = Depends(get_services),
+    settings: Settings = Depends(get_settings),
+) -> EventSourceResponse:
+    expected = settings.relay_bridge_token.get_secret_value()
+    presented = request.headers.get("X-Relay-Bridge", "")
+    if not expected or not hmac.compare_digest(presented.encode(), expected.encode()):
+        raise ApiError(401, "bridge_unauthorized", "Not allowed.")
+    session_id = _link_session(settings, request.headers.get("X-Relay-Link", ""))
+    if session_id is None:
+        raise ApiError(404, "session_not_found", "This conversation has expired.")
+    if body.get("type") != "message":
+        raise ApiError(
+            400, "actions_not_supported", "Card actions go to the chat endpoint, not the bridge."
+        )
+    try:
+        message = RelayChatRequest.model_validate(body)
+    except ValidationError as exc:
+        raise ApiError(400, "invalid_request", "The message isn't valid.") from exc
+    relay = RelayTurn(
+        relay_session=request.headers.get("X-Relay-Session", ""),
+        relay_turn=request.headers.get("X-Relay-Turn", ""),
+        source=message.source,
+    )
+    return await stream_chat_turn(
+        request,
+        session_id,
+        ChatRequestMessage(type="message", text=message.text),
+        store,
+        services,
+        settings,
+        relay=relay,
+    )

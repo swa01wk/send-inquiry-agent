@@ -43,6 +43,7 @@ The single place to see what's built, what's next and how the agent maps to the 
 | 18 Nov B3 | Fri 27 Nov | Property Details one at a time; desired start; mall matching (N10–N12) | MS10 | MS11 | ⬜ | NG8–NG10; NV06, NV07 |
 | 18 Nov B4 | Mon 30 Nov – Tue 1 Dec | Track your inquiry; status strip; action-only case page; contacts on cards; GI status contract (N14–N18, X4) | MS12 | MS13 | ⬜ | NG11–NG14, NG16; NV08–NV10 |
 | 18 Nov B5 | Wed 2 – Thu 3 Dec | Console buttons; full scripted, live and demo runs (N19) | MS14 | MS15 | ⬜ | NG15, NG18, NG19; NV11; gate Fri 4 Dec |
+| Relay eval E1 | Mon 14 – Tue 15 Dec | Typed messages through Relay (evaluation of Relay as the channel; spec §18). Off by default | relay-eval PR (this repo); swa01wk/relay#6 (plugin hook); swa01wk/relay-sia-integration#1 (bridge) | — | 🟡 | Backend 1275 passed; frontend 212 passed; `make e2e-relay` S1 through Relay passed (Chrome, 15 Dec). Plans: claude.ai project "Cenomi - Send Inquiry Agent" |
 | Sprint 1 | 3–16 Nov (proposed to 20 Nov, Part C) | M0 and L3 gates (incl. E10, intake channels); full test harness | #48 (Day 5 leftovers); #49 (11d-a) | #50 (11d-b); #51 (11d-c) | 🟡 | **Started early, 30 Oct.** Steps 11d, 11e, 12 done; step 13 in progress; re-demo days R1–R5 (5–9 Nov, incl. the weekend) run inside this sprint |
 | Sprint 2 | 17–30 Nov | L4 gate; channels row C5 | | | ⬜ | |
 | Closing | 1 Dec – ~16 Dec | L5 to gate quality (thin L5 runs from Day 5); production readiness | | | ⬜ | |

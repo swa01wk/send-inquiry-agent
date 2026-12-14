@@ -20,3 +20,14 @@ export const CALLCENTRE_CONSOLE = import.meta.env.VITE_CALLCENTRE_CONSOLE === '1
 
 /** Simulated Tenant Central: sign-in, Leasing Opportunities, My inquiries (TENANT_PORTAL). */
 export const TENANT_PORTAL = import.meta.env.VITE_TENANT_PORTAL === '1'
+
+/**
+ * Relay evaluation (relay-sia-integration docs/contract.md): typed messages go through the Relay
+ * gateway and the SIA bridge plugin. Card actions, codes, consent, Submit and uploads still go
+ * straight to the SIA API. Must match backend RELAY_ENABLED. Off by default.
+ */
+export const RELAY_MODE = import.meta.env.VITE_RELAY === '1'
+
+export const RELAY_GATEWAY_URL =
+  (import.meta.env.VITE_RELAY_GATEWAY_URL as string | undefined)?.replace(/\/$/, '') ??
+  'http://localhost:8080'

@@ -24,6 +24,9 @@ Actor = Literal["user", "agent", "system", "reviewer", "staff"]
 ALLOWED_KEYS: dict[str, frozenset[str]] = {
     "inquiry_created": frozenset({"channel"}),
     "user_message": frozenset({"chars", "message_id"}),
+    # A chat turn that arrived through the Relay bridge (correlation ids only; never text).
+    "relay_turn": frozenset({"relay_session", "relay_turn", "source"}),
+    "relay_session_started": frozenset({"relay_session", "agent_id"}),
     "ui_action": frozenset({"action", "outcome"}),
     "tool_called": frozenset({"layer", "name", "outcome", "latency_ms"}),
     "field_written": frozenset(

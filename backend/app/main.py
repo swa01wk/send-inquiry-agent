@@ -31,6 +31,7 @@ from app.api.errors import register_exception_handlers
 from app.api.inquiries import router as inquiries_router
 from app.api.limiter import limiter
 from app.api.master import router as master_router
+from app.api.relay import router as relay_router
 from app.api.review import router as review_router
 from app.api.sessions import router as sessions_router
 from app.api.tenant import router as tenant_router
@@ -40,6 +41,7 @@ from app.domain.master import configure_master_data, load_master_data
 from app.policy.config import PolicyError, install_policy, load_policy
 from app.proactive.engine import tick
 from app.services.container import build_services
+from app.services.relay_gateway import HttpRelayGateway
 from app.store.demo_reset import truncate_postgres_demo_state
 from app.store.factory import make_session_store
 from app.store.migrations import assert_postgres_schema_at_head
@@ -245,6 +247,12 @@ def create_app(
         app.include_router(tenant_router)
     if cfg.dev_tools:
         app.include_router(dev_router)
+    if cfg.relay_enabled:
+        # Relay evaluation (relay-sia-integration docs/contract.md); off by default.
+        app.state.relay_gateway = HttpRelayGateway(
+            cfg.relay_gateway_url, timeout_seconds=cfg.relay_gateway_timeout_seconds
+        )
+        app.include_router(relay_router)
 
     return app
 
