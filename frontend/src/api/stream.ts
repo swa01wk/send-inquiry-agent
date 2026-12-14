@@ -1,7 +1,8 @@
 import { fetchEventSource } from '@microsoft/fetch-event-source'
-import { API_BASE, E2E_MODE, MOCK_MODE } from '../config'
+import { API_BASE, E2E_MODE, MOCK_MODE, RELAY_GATEWAY_URL, RELAY_MODE } from '../config'
 import { replayMockChat } from '../mocks/mockStream'
 import type { ChatRequest, SseEvent } from '../types/contracts'
+import { relayTransport } from './relayTransport'
 
 export class StreamAbortError extends Error {
   constructor() {
@@ -52,6 +53,21 @@ export async function streamChat(
     }
     await replayMockChat(body, wrapped, signal)
     return sawError ? 'error' : 'ok'
+  }
+
+  if (RELAY_MODE && body.type === 'message') {
+    // Relay evaluation: messages go through Relay; actions stay on the direct endpoint below.
+    try {
+      return await relayTransport(RELAY_GATEWAY_URL, recordE2eEvent).sendMessage(
+        sessionId,
+        body.text,
+        onEvent,
+        signal,
+      )
+    } catch (err) {
+      if (err instanceof Error && err.name === 'StreamAbortError') throw new StreamAbortError()
+      throw err
+    }
   }
 
   let sawError = false

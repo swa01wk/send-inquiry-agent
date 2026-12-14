@@ -45,6 +45,24 @@ export async function createSession(): Promise<CreateSessionResponse> {
   return res.json() as Promise<CreateSessionResponse>
 }
 
+/** Relay evaluation: start (or restart) the Relay session that carries this SIA session's
+ * typed messages. The response holds only Relay ids, never the SIA session's link token. */
+export interface RelaySessionStart {
+  relay_session_id: string
+  relay_token: string
+  agent_id: string
+  expires_at?: string | null
+}
+
+export async function startRelaySession(sessionId: string): Promise<RelaySessionStart> {
+  const res = await fetch(`${API_BASE}/api/sessions/${sessionId}/relay`, { method: 'POST' })
+  if (!res.ok) {
+    const err = await parseError(res)
+    throw Object.assign(new Error(err.message), { code: err.code })
+  }
+  return res.json() as Promise<RelaySessionStart>
+}
+
 export type MasterListItem =
   | { id: string; label: string }
   | { id: string; name: string; city?: string }

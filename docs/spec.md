@@ -231,6 +231,8 @@ Errors: `{"error": {"code": str, "message": str}}` with 4xx/5xx.
 | GET | `/api/inquiries/{reference}` | `?t=<token>` (purpose `track`, required) | `{reference, status:"under_review", submitted_at, steps:[…], stages:[{key, label, state}] (submitted → first_review → second_review → outcome), current_stage, owner_role (a role, never a person), waiting_on_you:[], last_change}`. A missing, wrong or expired token gets the same 404 `reference_not_found` as an unknown reference |
 | GET / DELETE | `/api/dev/outbox?to=` | — | `DEV_TOOLS=true` only: `{messages:[{id, inquiry_id, channel, to, template, kind, subject, body, links, created_at}]}`, newest first; DELETE clears it |
 | GET | `/api/dev/audit/{inquiry_id}` | — | `DEV_TOOLS=true` only: `{inquiry_id, events:[{seq, at, type, actor, payload}]}` (redacted) |
+| POST | `/api/sessions/{id}/relay` | — | `RELAY_ENABLED=true` only (§18): `{relay_session_id, relay_token, agent_id, expires_at}`. 404 `session_not_found`, 404 `relay_not_available` (a chat the bridge doesn't serve yet), 503 `relay_unavailable`. 10/min per session |
+| POST | `/api/relay/chat` | Headers `X-Relay-Bridge`, `X-Relay-Link`, `X-Relay-Session`, `X-Relay-Turn`; body `{type: "message", text, source: "typed" \| "voice"}` | `RELAY_ENABLED=true` only, for the Relay bridge on the private network (§18): the same SSE stream as `POST /api/sessions/{id}/chat`. 401 `bridge_unauthorized`, 404 `session_not_found`, 400 `actions_not_supported` / `invalid_request`. 30/min per session |
 
 `ChatRequest`:
 ```json
@@ -420,9 +422,14 @@ process steps · review time · required documents · what a CR number is · wha
 | `TENANT_PORTAL` | `false`; `true` mounts `/api/tenant/*`, the simulated Tenant Central (refused unless `INTEGRATIONS=mock`) |
 | `PROACTIVE_ENABLED` | `false`; `true` runs the proactive tick in the background (L5, §14) |
 | `PROACTIVE_TICK_SECONDS` | `60`; how often the background tick runs |
+| `RELAY_ENABLED` | `false`; `true` mounts the Relay evaluation endpoints (§18) and needs the four settings below |
+| `RELAY_GATEWAY_URL` | — (the Relay gateway on the private network, e.g. `http://relay-gateway:8080`) |
+| `RELAY_PROJECT_ID` / `RELAY_AGENT_IDS` | `sia-eval` / `sia-intake` (Relay agent ids served; must match the bridge's `SIA_BRIDGE_AGENTS`) |
+| `RELAY_BRIDGE_TOKEN` / `RELAY_LINK_TOKEN_SECRET` | — (each ≥ 32 characters, from a secret store; never committed). The bridge's credential, and the key that signs `relay` link tokens |
+| `RELAY_GATEWAY_TIMEOUT_SECONDS` | `10` |
 | `CALL_CENTRE_PHONE` / `CALL_CENTRE_EMAIL` / `CALL_CENTRE_HOURS` | `+966 11 000 0000` / `leasing-callcentre@example.com` / `Sunday to Thursday, 9 am to 5 pm (Riyadh time)` — placeholders until Cenomi confirms; shown on the `handoff` card; mock cases are emailed to `CALL_CENTRE_EMAIL` |
 
-Frontend: `VITE_API_BASE` (default `http://localhost:8000`), `VITE_MOCK` (`1` = run on fixtures; with `?scenario=<name>` on the inquiry page, replays a named fixture from `frontend/src/mocks/scenarios/*.json`; default / unknown name = interactive `demo` flow), `VITE_E2E` (`1` = capture SSE and mock requests for Playwright; send the `X-Test-Scenario` header when not in mock mode).
+Frontend: `VITE_API_BASE` (default `http://localhost:8000`), `VITE_MOCK` (`1` = run on fixtures; with `?scenario=<name>` on the inquiry page, replays a named fixture from `frontend/src/mocks/scenarios/*.json`; default / unknown name = interactive `demo` flow), `VITE_E2E` (`1` = capture SSE and mock requests for Playwright; send the `X-Test-Scenario` header when not in mock mode), `VITE_RELAY` (`1` = typed messages go through the Relay gateway, §18; must match `RELAY_ENABLED`), `VITE_RELAY_GATEWAY_URL` (default `http://localhost:8080`).
 
 ## 11. Changes from the POC plan doc
 
@@ -739,3 +746,18 @@ After Inform, `show_application_link` and `send_application_link` are refused (`
 
 **Forecasted Sales Data suggestion (E2).** Reviewer tool `assess_forecasted_sales_need()` (`workflow/forecasted_sales.assess_forecasted_sales`) returns the facts (company new to Cenomi = no tenant record, no linked or matching Yardi company; unit type; area and rent ranges, defaults read as not given; malls) and the rule from policy `forecasted_sales.suggest_when {new_company: true, area_min_sqm_at_least: 150}` (any condition → suggest; assumption A-F1). When it suggests and no sales-data request exists on the case, it emits a `reviewer_suggestion` `{kind: sales_data_need, action: request_sales_data, payload: {remarks: ""}}`; **Use** prefills the Ask the applicant form. It never sends the request.
 
+## 18. Relay evaluation (E1, 15 Dec 2026)
+
+Off by default (`RELAY_ENABLED`, `VITE_RELAY`); with both off nothing here exists. The contract is `docs/contract.md` in `swa01wk/relay-sia-integration`; the plans are in the claude.ai project "Cenomi - Send Inquiry Agent".
+
+**What changes.** Typed messages can go through the Relay gateway and the `relay-sia-bridge` plugin instead of `POST /api/sessions/{id}/chat`. The agent, guard, tools and every rule are unchanged: the bridge endpoint runs the same turn (`api/chat.stream_chat_turn`). Card actions, OTP and Track codes, verification links, consent, Submit and uploads still go straight to this API and never through Relay.
+
+**Session start.** `POST /api/sessions/{id}/relay` mints a `relay` link token (`security/tokens.py`, signed with `RELAY_LINK_TOKEN_SECRET`, subject the session, expiry the session TTL) and starts the Relay session with it as the end user (`services/relay_gateway.py`, `POST {RELAY_GATEWAY_URL}/dev/sessions`). The raw session id never goes to Relay. E1 serves the public intake only (`sia-intake`); call-centre and case chats answer `relay_not_available` until E1b. Audit `relay_session_started {relay_session, agent_id}`.
+
+**Bridge endpoint.** `POST /api/relay/chat` checks the bridge token (constant time), then the link token; a valid link alone is not enough. Limited per session (the bridge's calls all come from the gateway's address). Audit `relay_turn {relay_session, relay_turn, source}` per turn: correlation ids only, never text.
+
+**Web app.** `api/relayTransport.ts`: with `VITE_RELAY=1`, `streamChat` sends a `message` through Relay (`@sumukhj1219-wkt-org/relay-web-sdk`) and maps Relay's events back to `SseEvent`s, so `chatStore` and every card are unchanged: `RESPONSE_DELTA` → `token` (message id `r_<response_id>`), page actions `SIA_UI_CARD` / `SIA_DRAFT` → `ui_card` / `draft` (held until the reply's first text; a card's `message_id` becomes the reply's), `SIA_TURN_DONE` + `TURN_COMPLETED` → `done`, `SESSION_ERROR` → `error`, a dropped connection → `error` `relay_disconnected`. Actions are registered without a spec, so Relay's model-facing catalogue never lists them.
+
+**Tests.** `tests/api/test_relay.py`; Vitest `api/relayTransport.test.ts`, `api/stream.relay.test.ts`; Playwright `e2e/tests/relay/` with `playwright.relay.config.ts` (`make e2e-relay`, scripted model, gateway with the bridge from `RELAY_GATEWAY_BIN`).
+
+**DEVELOPMENT ONLY — NOT SECURE FOR PRODUCTION:** the gateway runs with `RELAY_DEV_SESSIONS=1`; its `/dev/*` must stay on the private network.
