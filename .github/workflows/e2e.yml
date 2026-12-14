@@ -96,7 +96,7 @@ on:
 # PR, with the reason.
 env:
   RELAY_REF: cc0b53d7d439325f843fc705068e4621649974af
-  BRIDGE_REF: b9eb23bea18493d9e10cedb33139222d0fb208be
+  BRIDGE_REF: cac37ad9ebab1281351ea4eb33083d4474852e63
 
 # A newer push to the same PR cancels the run still going.
 concurrency:
