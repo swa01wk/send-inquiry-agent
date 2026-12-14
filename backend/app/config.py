@@ -176,6 +176,15 @@ class Settings(BaseSettings):
     relay_gateway_timeout_seconds: float = Field(
         default=10.0, gt=0, le=60, validation_alias="RELAY_GATEWAY_TIMEOUT_SECONDS"
     )
+    # Evaluation E4 (spec §18): the tracking page's assistant, Relay's own model on SIA's
+    # read-only tools. On only when both are set. RELAY_API_KEY is the Relay project's secret
+    # key (rsk_…); RELAY_TOOLS_SIGNING_SECRET is the project's tools signing secret (rts_…),
+    # checked on every tool call. Both from a secret store; never committed.
+    relay_api_key: SecretStr = Field(default=SecretStr(""), validation_alias="RELAY_API_KEY")
+    relay_tools_signing_secret: SecretStr = Field(
+        default=SecretStr(""), validation_alias="RELAY_TOOLS_SIGNING_SECRET"
+    )
+    relay_track_agent_id: str = Field(default="sia-track", validation_alias="RELAY_TRACK_AGENT_ID")
 
     @field_validator("llm_temperature", mode="before")
     @classmethod
@@ -234,7 +243,20 @@ class Settings(BaseSettings):
             raise ValueError("RELAY_BRIDGE_TOKEN must be at least 32 characters")
         if len(self.relay_link_token_secret.get_secret_value()) < 32:
             raise ValueError("RELAY_LINK_TOKEN_SECRET must be at least 32 characters")
+        api_key = self.relay_api_key.get_secret_value()
+        signing = self.relay_tools_signing_secret.get_secret_value()
+        if bool(api_key) != bool(signing):
+            raise ValueError("RELAY_API_KEY and RELAY_TOOLS_SIGNING_SECRET go together")
+        if api_key and not api_key.startswith("rsk_"):
+            raise ValueError("RELAY_API_KEY must be a Relay secret key (rsk_…)")
+        if signing and len(signing) < 32:
+            raise ValueError("RELAY_TOOLS_SIGNING_SECRET must be at least 32 characters")
         return self
+
+    @property
+    def relay_track_enabled(self) -> bool:
+        """The tracking page's Relay assistant (E4): Relay on, with a project key and secret."""
+        return self.relay_enabled and bool(self.relay_api_key.get_secret_value())
 
     @property
     def relay_agent_id_list(self) -> list[str]:

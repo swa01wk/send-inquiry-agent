@@ -32,6 +32,7 @@ from app.api.inquiries import router as inquiries_router
 from app.api.limiter import limiter
 from app.api.master import router as master_router
 from app.api.relay import router as relay_router
+from app.api.relay_track import router as relay_track_router
 from app.api.review import router as review_router
 from app.api.sessions import router as sessions_router
 from app.api.tenant import router as tenant_router
@@ -253,6 +254,9 @@ def create_app(
             cfg.relay_gateway_url, timeout_seconds=cfg.relay_gateway_timeout_seconds
         )
         app.include_router(relay_router)
+        if cfg.relay_track_enabled:
+            # E4: the tracking page's assistant on Relay's own model, SIA's read-only tools.
+            app.include_router(relay_track_router)
 
     return app
 
