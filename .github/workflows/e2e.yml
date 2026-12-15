@@ -95,8 +95,8 @@ on:
 # Relay evaluation (spec §18): pinned like relay-sia-integration's stack/versions.env; bump in a
 # PR, with the reason.
 env:
-  RELAY_REF: cc0b53d7d439325f843fc705068e4621649974af
-  BRIDGE_REF: cac37ad9ebab1281351ea4eb33083d4474852e63
+  RELAY_REF: 2529c6e8d06c855262dc5b559fee9f7b5297cb96
+  BRIDGE_REF: 5ddd66c3fdb599087030839db6b69156823d890b
 
 # A newer push to the same PR cancels the run still going.
 concurrency:
