@@ -9,7 +9,13 @@ from types import SimpleNamespace
 
 import pytest
 from app.agent.model import ScriptedChatModel
-from app.api.relay import _bridge_chat_key, agent_id_for
+from app.api.relay import (
+    CODE_BY_VOICE_TEXT,
+    _bridge_chat_key,
+    agent_id_for,
+    code_pending,
+    looks_like_code,
+)
 from app.config import Settings
 from app.security import relay_link, tokens
 from app.services.relay_gateway import RelayGatewayError, RelaySessionGrant
@@ -26,9 +32,16 @@ class FakeGateway:
         self.calls: list[dict[str, str]] = []
 
     async def create_session(
-        self, *, project_id: str, agent_id: str, user_id: str
+        self, *, project_id: str, agent_id: str, user_id: str, speech_language: str = ""
     ) -> RelaySessionGrant:
-        self.calls.append({"project_id": project_id, "agent_id": agent_id, "user_id": user_id})
+        self.calls.append(
+            {
+                "project_id": project_id,
+                "agent_id": agent_id,
+                "user_id": user_id,
+                "speech_language": speech_language,
+            }
+        )
         if self.fail:
             raise RelayGatewayError("gateway answered 503")
         return RelaySessionGrant(
@@ -293,3 +306,74 @@ def test_relay_needs_its_settings(overrides: dict[str, str]) -> None:
     }
     with pytest.raises(ValidationError):
         Settings(**{**base, **overrides})
+
+
+# --- E3: spoken turns (golden rule 3, invariant I10) --------------------------------------
+
+
+async def _pending_code(app, session_id: str) -> None:
+    store = app.state.session_store
+    session = await store.get(session_id)
+    session.draft.otp_sent_to = "+966501234567"
+    session.draft.mobile_verified = False
+    await store.save(session)
+
+
+async def _bridge_turn(client, session_id: str, text: str, source: str):
+    async with client.stream(
+        "POST",
+        "/api/relay/chat",
+        json={"type": "message", "text": text, "source": source},
+        headers=_bridge_headers(_link(session_id)),
+    ) as response:
+        assert response.status_code == 200
+        return await _read_sse(response)
+
+
+@pytest.mark.parametrize(
+    "spoken", ["the code is 4 8 2 1", "482193", "it's 48-21", "my code 4821 please"]
+)
+async def test_spoken_code_is_withheld_while_one_is_pending(client, gateway, app, spoken) -> None:
+    session_id = await _new_session(client)
+    await _pending_code(app, session_id)
+    events = await _bridge_turn(client, session_id, spoken, "voice")
+    assert [n for n, _ in events] == ["token", "done"]
+    assert events[0][1]["text"] == CODE_BY_VOICE_TEXT["en"]
+    session = await app.state.session_store.get(session_id)
+    assert not any("48" in str(m.get("content", "")) for m in session.transcript)
+    audit = [e["type"] for e in app.state.services.audit.events(session_id)]
+    assert "relay_voice_code_withheld" in audit and "relay_turn" not in audit
+
+
+async def test_typed_codes_and_other_spoken_words_go_through(client, gateway, app) -> None:
+    session_id = await _new_session(client)
+    await _pending_code(app, session_id)
+    typed = await _bridge_turn(client, session_id, "4821", "typed")
+    assert typed[0][1].get("text") != CODE_BY_VOICE_TEXT["en"]
+    spoken = await _bridge_turn(client, session_id, "We'd like a store in Riyadh", "voice")
+    assert "".join(d.get("text", "") for n, d in spoken if n == "token") != CODE_BY_VOICE_TEXT["en"]
+
+
+async def test_spoken_digits_with_no_code_pending_go_through(client, gateway, app) -> None:
+    session_id = await _new_session(client)
+    session = await app.state.session_store.get(session_id)
+    assert not code_pending(session)
+    events = await _bridge_turn(client, session_id, "about 3000 square metres", "voice")
+    texts = "".join(d.get("text", "") for n, d in events if n == "token")
+    assert texts and texts != CODE_BY_VOICE_TEXT["en"]
+
+
+def test_what_looks_like_a_code() -> None:
+    for code in ("4821", "4 8 2 1", "48-21", "482193", "code 4821."):
+        assert looks_like_code(code), code
+    for other in ("050 123 4567", "0501234567", "123", "Riyadh Mall A", "30 to 50 sqm", "1234567"):
+        assert not looks_like_code(other), other
+
+
+async def test_voice_language_picks_the_speech_language(client, gateway) -> None:
+    session_id = await _new_session(client)
+    await client.post(f"/api/sessions/{session_id}/relay")
+    await client.post(f"/api/sessions/{session_id}/relay", json={"voice_language": "ar"})
+    bad = await client.post(f"/api/sessions/{session_id}/relay", json={"voice_language": "fr"})
+    assert [c["speech_language"] for c in gateway.calls] == ["en", "ar-SA"]
+    assert bad.status_code in (400, 422)

@@ -11,15 +11,21 @@
  *
  * Only messages use this path. Card actions, codes, consent, Submit and uploads stay on SIA's own
  * endpoints, so they never pass through Relay.
+ *
+ * Voice (E3/E5): `startVoice` connects the microphone. Relay turns what it hears into a turn the
+ * app didn't send; the transport collects the recognised words (`TRANSCRIPT_FINAL`) and, on the
+ * next `TURN_STARTED`, hands them to the voice-turn listener, which shows them as the user's
+ * message and receives the reply like a typed turn.
  */
 import {
   createRelaySession,
   type RelayEventEnvelope,
   type RelaySession,
   type RelaySessionOptions,
+  type VoiceConnectionState,
 } from '@sumukhj1219-wkt-org/relay-web-sdk'
 import type { Phase, SseEvent, UiCard, DraftSummary } from '../types/contracts'
-import { startRelaySession, type RelaySessionStart } from './client'
+import { startRelaySession, type RelaySessionStart, type VoiceLanguage } from './client'
 
 export const ACTION_UI_CARD = 'SIA_UI_CARD'
 export const ACTION_DRAFT = 'SIA_DRAFT'
@@ -32,7 +38,7 @@ export type RelayTurnOutcome = 'ok' | 'error'
 
 export interface RelayTransportDeps {
   gatewayUrl: string
-  start: (siaSessionId: string) => Promise<RelaySessionStart>
+  start: (siaSessionId: string, voiceLanguage?: VoiceLanguage) => Promise<RelaySessionStart>
   create: (options: RelaySessionOptions) => RelaySession
   /** Called with every event handed to the chat store (Playwright capture). */
   record?: (event: SseEvent) => void
@@ -47,12 +53,24 @@ interface Turn {
   replyId: string | null
   phase: Phase | null
   failed: boolean
+  /** A turn Relay started from speech (not sent by the app). */
+  voice?: boolean
 }
 
 interface Connection {
   session: RelaySession
   turn: Turn | null
   lastPhase: Phase
+  /** The speech language the Relay session was started with (null: started for typing). */
+  voiceLanguage: VoiceLanguage | null
+  /** Words recognised since the last turn started. */
+  heard: string[]
+}
+
+/** What a voice turn's words are delivered to: the app shows them and returns the turn's sink. */
+export type VoiceTurnListener = (text: string) => {
+  onEvent: (event: SseEvent) => void
+  finish: (outcome: RelayTurnOutcome) => void
 }
 
 function codedError(message: string, code: string): Error {
@@ -61,8 +79,48 @@ function codedError(message: string, code: string): Error {
 
 export class RelayChatTransport {
   private readonly connections = new Map<string, Promise<Connection>>()
+  private readonly voiceListeners = new Map<string, VoiceTurnListener>()
 
   constructor(private readonly deps: RelayTransportDeps) {}
+
+  /** Receive turns Relay starts from speech in this SIA session (null to stop). */
+  setVoiceTurnListener(siaSessionId: string, listener: VoiceTurnListener | null): void {
+    if (listener) this.voiceListeners.set(siaSessionId, listener)
+    else this.voiceListeners.delete(siaSessionId)
+  }
+
+  /**
+   * Connect the microphone (needs a user gesture). A Relay session's speech language is fixed
+   * when it starts, so changing language opens a new Relay session for the same SIA session.
+   */
+  async startVoice(
+    siaSessionId: string,
+    language: VoiceLanguage,
+    onState: (state: VoiceConnectionState) => void,
+  ): Promise<() => void> {
+    let connection = await this.connection(siaSessionId, language)
+    if (connection.voiceLanguage !== language) {
+      if (connection.turn)
+        throw codedError('Wait for the reply, then try again.', 'turn_in_progress')
+      this.close(siaSessionId)
+      connection = await this.connection(siaSessionId, language)
+    }
+    const off = connection.session.onVoiceState(onState)
+    try {
+      await connection.session.connectVoice()
+    } catch (err) {
+      off()
+      throw codedError(err instanceof Error ? err.message : GENERIC_ERROR, 'voice_unavailable')
+    }
+    return off
+  }
+
+  async stopVoice(siaSessionId: string): Promise<void> {
+    const pending = this.connections.get(siaSessionId)
+    if (!pending) return
+    const connection = await pending.catch(() => null)
+    await connection?.session.disconnectVoice().catch(() => undefined)
+  }
 
   /** One typed message through Relay. Resolves when the turn is complete. */
   async sendMessage(
@@ -113,10 +171,10 @@ export class RelayChatTransport {
     void pending?.then((c) => c.session.disconnect()).catch(() => undefined)
   }
 
-  private connection(siaSessionId: string): Promise<Connection> {
+  private connection(siaSessionId: string, voiceLanguage?: VoiceLanguage): Promise<Connection> {
     const existing = this.connections.get(siaSessionId)
     if (existing) return existing
-    const created = this.open(siaSessionId).catch((err: unknown) => {
+    const created = this.open(siaSessionId, voiceLanguage).catch((err: unknown) => {
       this.connections.delete(siaSessionId)
       throw err
     })
@@ -124,15 +182,23 @@ export class RelayChatTransport {
     return created
   }
 
-  private async open(siaSessionId: string): Promise<Connection> {
-    const grant = await this.deps.start(siaSessionId)
+  private async open(siaSessionId: string, voiceLanguage?: VoiceLanguage): Promise<Connection> {
+    const grant = voiceLanguage
+      ? await this.deps.start(siaSessionId, voiceLanguage)
+      : await this.deps.start(siaSessionId)
     const session = this.deps.create({
       gatewayUrl: this.deps.gatewayUrl,
       agentId: grant.agent_id,
       sessionId: grant.relay_session_id,
       devToken: grant.relay_token,
     })
-    const connection: Connection = { session, turn: null, lastPhase: FALLBACK_PHASE }
+    const connection: Connection = {
+      session,
+      turn: null,
+      lastPhase: FALLBACK_PHASE,
+      voiceLanguage: voiceLanguage ?? null,
+      heard: [],
+    }
 
     const deliver = (event: SseEvent) => {
       const turn = connection.turn
@@ -179,6 +245,40 @@ export class RelayChatTransport {
       if (!turn.textSeen) {
         turn.textSeen = true
         flush(turn)
+      }
+    })
+    session.on('TRANSCRIPT_FINAL', (event: RelayEventEnvelope) => {
+      // Typed turns echo their own text here; only words heard outside a typed turn count.
+      if (connection.turn && !connection.turn.voice) return
+      const text = typeof event.payload.text === 'string' ? event.payload.text.trim() : ''
+      if (text) connection.heard.push(text)
+    })
+    session.on('TURN_STARTED', () => {
+      const current = connection.turn
+      if (current && !current.voice) return // the app's own typed turn
+      if (current?.voice) {
+        // A new utterance cut the last reply short (barge-in): close that turn first.
+        current.textSeen = true
+        flush(current)
+        deliver({ event: 'done', data: { phase: current.phase ?? connection.lastPhase } })
+        current.finish('ok')
+      }
+      const words = connection.heard.splice(0).join(' ').trim()
+      const listener = this.voiceListeners.get(siaSessionId)
+      if (!words || !listener) return
+      const sink = listener(words)
+      connection.turn = {
+        onEvent: sink.onEvent,
+        held: [],
+        textSeen: false,
+        replyId: null,
+        phase: null,
+        failed: false,
+        voice: true,
+        finish: (outcome) => {
+          connection.turn = null
+          sink.finish(outcome)
+        },
       }
     })
     session.on('SESSION_ERROR', (event: RelayEventEnvelope) => {

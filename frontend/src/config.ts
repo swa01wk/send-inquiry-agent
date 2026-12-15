@@ -28,6 +28,19 @@ export const TENANT_PORTAL = import.meta.env.VITE_TENANT_PORTAL === '1'
  */
 export const RELAY_MODE = import.meta.env.VITE_RELAY === '1'
 
+/**
+ * Relay evaluation E3/E5: a microphone button in the chat (intake and call centre). Spoken words go
+ * through Relay's speech recognition to the same agent; replies are spoken back. Needs RELAY_MODE.
+ * Codes are never taken by voice (the backend withholds them). Off by default.
+ */
+export const RELAY_VOICE = RELAY_MODE && import.meta.env.VITE_RELAY_VOICE === '1'
+
+/**
+ * Relay evaluation E4: "Ask about your inquiry" on the private tracking page, answered by Relay's
+ * own model from SIA's read-only tools. Must match backend RELAY_API_KEY being set. Off by default.
+ */
+export const RELAY_TRACK = import.meta.env.VITE_RELAY_TRACK === '1'
+
 export const RELAY_GATEWAY_URL =
   (import.meta.env.VITE_RELAY_GATEWAY_URL as string | undefined)?.replace(/\/$/, '') ??
   'http://localhost:8080'

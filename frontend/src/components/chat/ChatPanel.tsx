@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from 'react'
 import { useChatSession } from '../../hooks/useChatSession'
+import { useRelayVoice } from '../../hooks/useRelayVoice'
 import { ChatHeader } from './ChatHeader'
 import styles from './ChatPanel.module.css'
 import { Composer } from './Composer'
@@ -41,6 +42,7 @@ export function ChatPanel({ draftPanelVisible, onToggleDraftPanel }: ChatPanelPr
     restart,
   } = useChatSession()
 
+  const voice = useRelayVoice()
   const [composerPlaceholder, setComposerPlaceholder] = useState<string | undefined>()
   const [composerFocusNonce, setComposerFocusNonce] = useState(0)
   const [highlightCardId, setHighlightCardId] = useState<string | null>(null)
@@ -159,6 +161,7 @@ export function ChatPanel({ draftPanelVisible, onToggleDraftPanel }: ChatPanelPr
           onSend={sendMessage}
           inputPlaceholder={composerPlaceholder}
           focusNonce={composerFocusNonce}
+          voice={voice.available ? voice : undefined}
         />
       </div>
     </section>
