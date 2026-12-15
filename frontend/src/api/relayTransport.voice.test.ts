@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { RelayEventEnvelope, RelaySession } from '@sumukhj1219-wkt-org/relay-web-sdk'
+import type {
+  RelayEventEnvelope,
+  RelaySession,
+  RelaySessionOptions,
+} from '@sumukhj1219-wkt-org/relay-web-sdk'
 import type { SseEvent } from '../types/contracts'
 import { ACTION_TURN_DONE, ACTION_UI_CARD, RelayChatTransport } from './relayTransport'
 
@@ -8,6 +12,7 @@ type Action = (params: Record<string, unknown>) => void
 
 /** The SDK session with voice, played from the gateway's side (E3/E5). */
 class FakeVoiceSession {
+  constructor(readonly options: RelaySessionOptions) {}
   actions = new Map<string, Action>()
   handlers = new Map<string, Handler[]>()
   voiceHandlers: ((s: string) => void)[] = []
@@ -33,6 +38,10 @@ class FakeVoiceSession {
   }
   async connect() {}
   async connectVoice() {
+    // Like the SDK: voice needs a WebRTC session.
+    if (this.options.transport !== 'small-webrtc') {
+      throw new Error('voice requires transport: "small-webrtc"')
+    }
     if (this.voiceFails) throw new Error('mic denied')
     this.voiceConnected = true
     for (const h of this.voiceHandlers) h('connected')
@@ -65,8 +74,8 @@ function setup() {
     relay_token: 't',
     agent_id: 'sia-intake',
   }))
-  const create = vi.fn(() => {
-    const s = new FakeVoiceSession()
+  const create = vi.fn((options: RelaySessionOptions) => {
+    const s = new FakeVoiceSession(options)
     sessions.push(s)
     return s as unknown as RelaySession
   })
@@ -95,6 +104,7 @@ describe('RelayChatTransport voice (E3/E5)', () => {
     const states: string[] = []
     await transport.startVoice('sia-1', 'ar', (s) => states.push(s))
     expect(start).toHaveBeenCalledWith('sia-1', 'ar')
+    expect(sessions[0].options.transport).toBe('small-webrtc')
     expect(sessions[0].voiceConnected).toBe(true)
     expect(states).toEqual(['connected'])
   })

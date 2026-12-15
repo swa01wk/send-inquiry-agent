@@ -191,6 +191,8 @@ export class RelayChatTransport {
       agentId: grant.agent_id,
       sessionId: grant.relay_session_id,
       devToken: grant.relay_token,
+      // The SDK only connects a microphone on a WebRTC session; a typed one stays text-only.
+      transport: voiceLanguage ? 'small-webrtc' : 'text-only',
     })
     const connection: Connection = {
       session,
