@@ -23,7 +23,7 @@
   margin: 0;
   font-size: 18px;
   font-weight: 700;
-  color: var(--color-brand);
+  color: var(--color-heading);
 }
 
 .description {

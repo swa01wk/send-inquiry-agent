@@ -4,6 +4,11 @@ Built from the approved clickable prototype (`design/prototype.dc.html`). Match 
 
 ## 1. Tokens (`frontend/src/styles/tokens.css`)
 
+**Themes (15 Dec 2026).** Two themes share the token names below. **Midnight** (default) is the dark navy and teal look of the Relay demo video: page `#0a1120` with soft teal and violet glows, panels `#111a2c`, borders `#24324d`, teal `#2dd4bf` for primary buttons, the active stage and avatars (dark text `#062421` on teal), the user's bubble as a teal-to-blue gradient, Inter type and slightly rounder corners. **Cenomi** (`VITE_THEME=cenomi`) is the original light purple and magenta look described below, unchanged. `main.tsx` sets `<html data-theme>`; components use only tokens, including three added for the themes: `--color-heading` (titles), `--color-on-accent` (text on brand and accent fills) and `--user-bubble-bg` / `--color-on-user`. `tokensContrast.test.ts` checks 4.5:1 in both themes.
+
+The values listed below are the Cenomi theme's.
+
+
 ```css
 :root {
   /* Brand */

@@ -35,7 +35,7 @@ span.pill[aria-disabled='true'] {
 
 .pill[data-state='current'] {
   background: var(--color-brand);
-  color: var(--color-surface);
+  color: var(--color-on-accent);
 }
 
 .pill[data-state='upcoming'] {

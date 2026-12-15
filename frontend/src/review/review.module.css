@@ -20,7 +20,7 @@
 
 .whoName {
   font-weight: 700;
-  color: var(--color-brand);
+  color: var(--color-heading);
 }
 
 .card {
@@ -61,7 +61,7 @@
   margin: 0;
   font-size: 16px;
   font-weight: 700;
-  color: var(--color-brand);
+  color: var(--color-heading);
 }
 
 .action {
@@ -148,13 +148,13 @@
 .primaryBtn {
   border: none;
   background: var(--color-accent);
-  color: var(--color-surface);
+  color: var(--color-on-accent);
 }
 
 .secondaryBtn {
   border: 1px solid var(--color-control-border);
   background: var(--color-surface);
-  color: var(--color-brand);
+  color: var(--color-heading);
 }
 
 .dangerBtn {
@@ -335,7 +335,7 @@
 
 .timelineActor {
   font-weight: 600;
-  color: var(--color-brand);
+  color: var(--color-heading);
   overflow-wrap: anywhere;
 }
 

@@ -34,9 +34,24 @@ function relativeLuminance([r, g, b]: [number, number, number]): number {
   return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
 }
 
+/** Each theme's tokens: Midnight is `:root`, Cenomi overrides it under `[data-theme='cenomi']`. */
+function readThemes(css: string): Map<string, Map<string, string>> {
+  const blocks = new Map<string, string>()
+  for (const match of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const selector = match[1].replace(/\/\*[\s\S]*?\*\//g, '').trim()
+    blocks.set(selector, match[2])
+  }
+  const base = readTokenMap(blocks.get(':root') ?? '')
+  const cenomi = new Map([...base, ...readTokenMap(blocks.get(":root[data-theme='cenomi']") ?? '')])
+  return new Map([
+    ['midnight', base],
+    ['cenomi', cenomi],
+  ])
+}
+
 function readTokenMap(css: string): Map<string, string> {
   const map = new Map<string, string>()
-  const pattern = /(--[\w-]+):\s*(#[0-9A-Fa-f]{3,8})/g
+  const pattern = /(--[\w-]+):\s*(#[0-9A-Fa-f]{3,8})\b/g
   for (const line of css.split('\n')) {
     for (const match of line.matchAll(pattern)) {
       map.set(match[1], match[2])
@@ -61,26 +76,33 @@ const TEXT_ON_SURFACE: Array<[string, string]> = [
   ['--color-neutral-fg', '--color-neutral-bg'],
   ['--color-disabled-fg', '--color-disabled-bg'],
   ['--color-badge-default-text', '--color-surface'],
+  ['--color-heading', '--color-surface'],
+  ['--color-heading', '--color-page'],
+  ['--color-on-accent', '--color-accent'],
+  ['--color-on-accent', '--color-brand'],
+  ['--color-link', '--color-surface'],
+  ['--color-danger-fg', '--color-surface'],
 ]
 
 describe('token contrast', () => {
-  it('meets 4.5:1 for text tokens on their backgrounds', () => {
-    const tokens = readTokenMap(readFileSync(TOKENS_PATH, 'utf8'))
-    const failures: string[] = []
+  for (const [theme, tokens] of readThemes(readFileSync(TOKENS_PATH, 'utf8'))) {
+    it(`meets 4.5:1 for text tokens on their backgrounds (${theme})`, () => {
+      const failures: string[] = []
 
-    for (const [fgVar, bgVar] of TEXT_ON_SURFACE) {
-      const fg = tokens.get(fgVar)
-      const bg = tokens.get(bgVar)
-      if (!fg || !bg) {
-        failures.push(`missing token ${fgVar} or ${bgVar}`)
-        continue
+      for (const [fgVar, bgVar] of TEXT_ON_SURFACE) {
+        const fg = tokens.get(fgVar)
+        const bg = tokens.get(bgVar)
+        if (!fg || !bg) {
+          failures.push(`missing token ${fgVar} or ${bgVar}`)
+          continue
+        }
+        const ratio = contrastRatio(fg, bg)
+        if (ratio < 4.5) {
+          failures.push(`${fgVar} on ${bgVar}: ${ratio.toFixed(2)}:1`)
+        }
       }
-      const ratio = contrastRatio(fg, bg)
-      if (ratio < 4.5) {
-        failures.push(`${fgVar} on ${bgVar}: ${ratio.toFixed(2)}:1`)
-      }
-    }
 
-    expect(failures).toEqual([])
-  })
+      expect(failures).toEqual([])
+    })
+  }
 })

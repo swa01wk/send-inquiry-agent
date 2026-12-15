@@ -17,7 +17,7 @@
 }
 
 .current {
-  color: var(--color-brand);
+  color: var(--color-heading);
   font-weight: 600;
 }
 

@@ -9,6 +9,7 @@ interface ImportMetaEnv {
   readonly VITE_REVIEWER_CONSOLE?: string
   readonly VITE_CALLCENTRE_CONSOLE?: string
   readonly VITE_TENANT_PORTAL?: string
+  readonly VITE_THEME?: string
 }
 
 interface ImportMeta {

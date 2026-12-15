@@ -41,7 +41,7 @@
   border: none;
   border-radius: var(--radius-control);
   background: var(--color-accent);
-  color: var(--color-surface);
+  color: var(--color-on-accent);
   font-family: inherit;
   font-size: 15px;
   font-weight: 600;
@@ -69,7 +69,7 @@
   font-family: inherit;
   font-size: 14px;
   font-weight: 600;
-  color: var(--color-brand);
+  color: var(--color-heading);
   cursor: pointer;
 }
 
@@ -80,7 +80,7 @@
   border: none;
   border-radius: var(--radius-control);
   background: var(--color-brand);
-  color: var(--color-surface);
+  color: var(--color-on-accent);
   font-family: inherit;
   font-size: 14px;
   font-weight: 600;

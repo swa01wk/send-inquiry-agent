@@ -10,7 +10,7 @@
   height: 32px;
   border-radius: 10px;
   background: var(--color-brand);
-  color: var(--color-surface);
+  color: var(--color-on-accent);
   font-size: 14px;
   font-weight: 700;
   display: flex;

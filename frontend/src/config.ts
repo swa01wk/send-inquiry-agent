@@ -44,3 +44,10 @@ export const RELAY_TRACK = import.meta.env.VITE_RELAY_TRACK === '1'
 export const RELAY_GATEWAY_URL =
   (import.meta.env.VITE_RELAY_GATEWAY_URL as string | undefined)?.replace(/\/$/, '') ??
   'http://localhost:8080'
+
+/**
+ * Look of the app: 'midnight' (default, the dark navy and teal of the Relay demo) or 'cenomi'
+ * (the original light purple and magenta). Tokens for both are in styles/tokens.css.
+ */
+export const THEME: 'midnight' | 'cenomi' =
+  import.meta.env.VITE_THEME === 'cenomi' ? 'cenomi' : 'midnight'
