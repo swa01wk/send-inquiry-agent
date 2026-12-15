@@ -100,6 +100,7 @@ describe('RelayChatTransport', () => {
       agentId: 'sia-intake',
       sessionId: 'relay-s-1',
       devToken: 'dev-token',
+      transport: 'text-only',
     })
     expect(fake.sent).toEqual(['hello'])
     expect([...fake.actions.keys()]).toEqual([ACTION_UI_CARD, ACTION_DRAFT, ACTION_TURN_DONE])
