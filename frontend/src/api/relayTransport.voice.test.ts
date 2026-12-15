@@ -29,14 +29,22 @@ class FakeVoiceSession {
     this.handlers.set(type, [...(this.handlers.get(type) ?? []), handler])
     return () => undefined
   }
-  onConnectionState() {
+  // Like the SDK: a new listener hears the current state at once.
+  stateHandlers: ((s: string) => void)[] = []
+  state = 'disconnected'
+  onConnectionState(handler: (s: string) => void) {
+    this.stateHandlers.push(handler)
+    handler(this.state)
     return () => undefined
   }
   onVoiceState(handler: (s: string) => void) {
     this.voiceHandlers.push(handler)
     return () => undefined
   }
-  async connect() {}
+  async connect() {
+    this.state = 'ready'
+    for (const h of this.stateHandlers) h('ready')
+  }
   async connectVoice() {
     // Like the SDK: voice needs a WebRTC session.
     if (this.options.transport !== 'small-webrtc') {
@@ -99,6 +107,23 @@ function listen(transport: RelayChatTransport) {
 }
 
 describe('RelayChatTransport voice (E3/E5)', () => {
+  it('sends a typed message on the voice session, so Relay speaks the reply', async () => {
+    const { sessions, start, transport } = setup()
+    await transport.startVoice('sia-1', 'en', () => undefined)
+    const done = transport.sendMessage(
+      'sia-1',
+      'a store',
+      () => undefined,
+      new AbortController().signal,
+    )
+    await new Promise((r) => setTimeout(r, 0))
+    expect(start).toHaveBeenCalledTimes(1)
+    expect(sessions).toHaveLength(1)
+    expect(sessions[0].sent).toEqual(['a store'])
+    sessions[0].emit('TURN_COMPLETED')
+    await done
+  })
+
   it('starts Relay with the speaking language and connects the microphone', async () => {
     const { sessions, start, transport } = setup()
     const states: string[] = []

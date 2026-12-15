@@ -30,13 +30,21 @@ class FakeRelaySession {
     this.handlers.set(type, [...(this.handlers.get(type) ?? []), handler])
     return () => undefined
   }
+  state = 'disconnected'
+  // Like the SDK: a new listener hears the current state at once.
   onConnectionState(handler: (state: string) => void) {
     this.stateHandlers.push(handler)
+    handler(this.state)
     return () => undefined
   }
   async connect() {
-    if (this.connectFails) throw new Error('websocket error')
+    this.setState('connecting')
+    if (this.connectFails) {
+      this.setState('error')
+      throw new Error('websocket error')
+    }
     this.connected = true
+    this.setState('ready')
   }
   disconnect() {
     this.disconnected = true
@@ -57,6 +65,7 @@ class FakeRelaySession {
     this.actions.get(name)?.(params)
   }
   setState(state: string) {
+    this.state = state
     for (const h of this.stateHandlers) h(state)
   }
 }

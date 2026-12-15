@@ -300,8 +300,17 @@ export class RelayChatTransport {
       deliver({ event: 'done', data: { phase: turn.phase ?? connection.lastPhase } })
       turn.finish(turn.failed ? 'error' : 'ok')
     })
+    // The SDK reports the current state as soon as a listener is added ("disconnected", before
+    // connect()). Only a drop after the session was ready means the connection was lost;
+    // forgetting it earlier made every message start a new Relay session, so typed turns never
+    // reached the voice session and weren't spoken.
+    let ready = false
     session.onConnectionState((state) => {
-      if (state !== 'disconnected') return
+      if (state === 'ready') {
+        ready = true
+        return
+      }
+      if (state !== 'disconnected' || !ready) return
       const turn = connection.turn
       this.connections.delete(siaSessionId)
       if (!turn) return
