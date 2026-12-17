@@ -84,7 +84,7 @@
 .subject {
   font-size: 15px;
   font-weight: 600;
-  color: var(--color-brand);
+  color: var(--color-heading);
   margin-bottom: 8px;
 }
 

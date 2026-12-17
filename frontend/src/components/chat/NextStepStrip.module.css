@@ -22,7 +22,7 @@
   border: none;
   border-radius: var(--radius-pill);
   background: var(--color-surface);
-  color: var(--color-brand);
+  color: var(--color-heading);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;

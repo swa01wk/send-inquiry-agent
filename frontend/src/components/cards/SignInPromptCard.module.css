@@ -24,7 +24,7 @@
    background (2.9:1, axe color-contrast on mobile after a tap). */
 .signInBtn:hover,
 .signInBtn:visited {
-  color: var(--color-surface);
+  color: var(--color-on-accent);
 }
 
 .continued {

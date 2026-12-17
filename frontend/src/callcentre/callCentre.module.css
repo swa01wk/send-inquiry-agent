@@ -21,7 +21,7 @@
 
 .whoName {
   font-weight: 700;
-  color: var(--color-brand);
+  color: var(--color-heading);
 }
 
 .card {
@@ -42,7 +42,7 @@
   margin: 0;
   font-size: 16px;
   font-weight: 700;
-  color: var(--color-brand);
+  color: var(--color-heading);
 }
 
 .label {
@@ -82,13 +82,13 @@
 .primaryBtn {
   border: none;
   background: var(--color-accent);
-  color: var(--color-surface);
+  color: var(--color-on-accent);
 }
 
 .secondaryBtn {
   border: 1px solid var(--color-control-border);
   background: var(--color-surface);
-  color: var(--color-brand);
+  color: var(--color-heading);
 }
 
 .primaryBtn:disabled,
@@ -147,7 +147,7 @@
   margin: 0;
   font-size: 15px;
   font-weight: 700;
-  color: var(--color-brand);
+  color: var(--color-heading);
 }
 
 .handoffReason {

@@ -7,7 +7,7 @@
 .title {
   font-size: 16px;
   font-weight: 700;
-  color: var(--color-brand);
+  color: var(--color-heading);
 }
 
 .message {

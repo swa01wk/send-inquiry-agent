@@ -6,8 +6,8 @@
 .bubble {
   max-width: 78%;
   padding: 10px 14px;
-  background: var(--color-brand);
-  color: var(--color-surface);
+  background: var(--user-bubble-bg);
+  color: var(--color-on-user);
   font-size: 15px;
   line-height: 1.5;
   border-radius: 16px 16px 4px 16px;

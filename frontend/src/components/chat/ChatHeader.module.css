@@ -24,7 +24,7 @@
   height: 40px;
   border-radius: 12px;
   background: var(--color-brand);
-  color: var(--color-surface);
+  color: var(--color-on-accent);
   font-size: 18px;
   font-weight: 700;
   display: flex;

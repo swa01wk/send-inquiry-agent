@@ -1,13 +1,110 @@
+/*
+ * Design tokens. Two themes share one set of names; components use only these.
+ *
+ * - Midnight (default, `:root`): the dark navy and teal look of the Relay demo video.
+ * - Cenomi (`VITE_THEME=cenomi`, `<html data-theme="cenomi">`): the original light purple and
+ *   magenta look (design-spec.md), unchanged.
+ *
+ * tokensContrast.test.ts checks every text/background pair in each theme (4.5:1).
+ */
+
+/* Midnight */
 :root {
+  color-scheme: dark;
+
+  /* Brand */
+  --color-brand: #2dd4bf; /* teal: avatar, active stage, typing dots */
+  --color-accent: #2dd4bf; /* teal: primary buttons, send, selected mall, progress fill */
+  --color-accent-text: #5eead4; /* teal text on panels (chips, links) */
+  --color-accent-tint: #0f2f2e; /* selected mall, "Required" tag */
+  --color-brand-tint: #1b2b45; /* secondary button (Track your inquiry) */
+  --color-heading: #e9eef7; /* page and card titles */
+  --color-on-accent: #062421; /* text on brand and accent fills */
+  --color-on-user: #f2fbfa; /* text in the user's bubble */
+  --user-bubble-bg: linear-gradient(135deg, #1e6f68, #1b5e79);
+  --color-link: #5eead4;
+  --color-danger-fg: #f47272;
+  --color-text-primary: #e9eef7;
+
+  /* Surfaces */
+  --color-page: #0a1120;
+  --page-backdrop:
+    radial-gradient(1200px 700px at 85% -10%, #12313a 0%, transparent 60%),
+    radial-gradient(900px 600px at -10% 110%, #1d1a3d 0%, transparent 60%), #0a1120;
+  --color-surface: #111a2c;
+  --color-chat-bg: #0e1627;
+  --color-subtle: #16213a; /* reference box */
+  --color-muted-fill: #1a2540; /* upcoming stage, "Optional" tag */
+
+  /* Text */
+  --color-text: #e9eef7;
+  --color-text-body: #c9d3e3;
+  --color-text-secondary: #9fadc6;
+  --color-text-muted: #8d9db9;
+
+  /* Lines */
+  --color-border: #24324d; /* panels */
+  --color-border-card: #24324d; /* cards inside chat */
+  --color-divider: #1c2740;
+  --color-input-border: #34466a;
+  --color-control-border: #2e3d5c; /* secondary buttons */
+
+  /* Status */
+  --color-success-bg: #0f2e24;
+  --color-success-fg: #6ee7a8;
+  --color-success-dot: #4ade80;
+  --color-pending-bg: #33260f;
+  --color-pending-fg: #f5b544;
+  --color-derived-bg: #221e45;
+  --color-derived-fg: #b9aeff;
+  --color-neutral-bg: #1c2638;
+  --color-neutral-fg: #b7c3d7;
+  --color-flash: #2a2412; /* draft row highlight */
+  --color-disabled-bg: #1a2338;
+  --color-disabled-fg: #8d9db9;
+  --color-check-outline: #4a5a78;
+  --color-step-current-ring: #2dd4bf66;
+  --color-step-upcoming-bg: #1a2540;
+  --color-badge-default-text: #9fadc6;
+  --color-badge-default-border: #2e3d5c;
+
+  /* Type */
+  --font-sans: 'Inter', 'Albert Sans', system-ui, sans-serif;
+  --font-arabic: 'Noto Sans Arabic', sans-serif;
+
+  /* Radius */
+  --radius-panel: 22px;
+  --radius-card: 16px;
+  --radius-control: 12px; /* buttons, inputs; 12px for composer + send */
+  --radius-bubble: 20px; /* tail corner 6px */
+  --radius-pill: 999px;
+
+  /* Sizes */
+  --panel-height: 820px;
+  --touch: 44px;
+}
+
+/* Cenomi (the original look) */
+:root[data-theme='cenomi'] {
+  color-scheme: light;
+
   /* Brand */
   --color-brand: #2e1a5b; /* deep purple: logo, headings, user bubble, active stage, avatar */
   --color-accent: #c8336b; /* magenta: primary buttons, send, chip borders, selected mall, progress fill */
   --color-accent-text: #a3214f; /* magenta text on white (chips, links) — 4.5:1 */
   --color-accent-tint: #fceef3; /* selected mall, "Required" tag */
   --color-brand-tint: #e6def7; /* secondary button (Track your inquiry) */
+  --color-heading: #2e1a5b;
+  --color-on-accent: #ffffff;
+  --color-on-user: #ffffff;
+  --user-bubble-bg: #2e1a5b;
+  --color-link: #a3214f;
+  --color-danger-fg: #b42318;
+  --color-text-primary: #1c1530;
 
   /* Surfaces */
   --color-page: #f5f5f7;
+  --page-backdrop: #f5f5f7;
   --color-surface: #ffffff;
   --color-chat-bg: #fbfafc;
   --color-subtle: #f3f2f7; /* reference box */
@@ -47,16 +144,10 @@
 
   /* Type */
   --font-sans: 'Albert Sans', system-ui, sans-serif;
-  --font-arabic: 'Noto Sans Arabic', sans-serif;
 
   /* Radius */
   --radius-panel: 20px;
   --radius-card: 14px;
-  --radius-control: 10px; /* buttons, inputs; 12px for composer + send */
-  --radius-bubble: 16px; /* tail corner 4px */
-  --radius-pill: 999px;
-
-  /* Sizes */
-  --panel-height: 820px;
-  --touch: 44px;
+  --radius-control: 10px;
+  --radius-bubble: 16px;
 }
